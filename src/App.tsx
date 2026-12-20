@@ -23,6 +23,7 @@ import {
 } from "./lib/firebase";
 import { StoreHeader, type StoreNavKey } from "./components/StoreHeader";
 import { StoreFooter } from "./components/StoreFooter";
+import { InstallAppBanner } from "./components/InstallAppBanner";
 import { HomeStorefront } from "./components/HomeStorefront";
 import { EditionPage } from "./components/EditionPage";
 import { CheckoutPage } from "./components/CheckoutPage";
@@ -210,6 +211,8 @@ export default function App() {
         ownerSignedIn={ownerAuthorized}
         ownerEmail={ownerEmail}
       />
+
+      <InstallAppBanner lang={lang} />
 
       {bootLoading || bootFailed ? (
         <ColdStartLoader
