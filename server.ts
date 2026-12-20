@@ -1,0 +1,1305 @@
+import "dotenv/config";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import express, { type Request, type Response } from "express";
+import { createServer as createViteServer } from "vite";
+import { assertMoney, parsePriceToMinor } from "./src/shared/money.ts";
+import { generateProductRequestSchema } from "./src/shared/schemas.ts";
+import {
+  DEFAULT_PUBLIC_SETTINGS,
+  ORDER_STATUS_LABELS,
+  PRODUCT_TYPE_META,
+  computeDiscountAmountMinor,
+  isValidImageUrl,
+  isValidOrderCode,
+  isValidSlug,
+  toEditionSlug,
+  type Discount,
+  type Edition,
+  type Order,
+  type OrderStatus,
+  type OrderTimelineEntry,
+  type Product,
+  type PublicSettings,
+  type ReplyThread,
+} from "./src/shared/types.ts";
+import {
+  buildEditionArtifact,
+  createSignedDownloadToken,
+  resolveSafeDeliveryFile,
+  verifySignedDownloadToken,
+} from "./server/artifacts.ts";
+import {
+  extractOrderCodeFromText,
+  runCustomerAssistant,
+  runReplyCopilot,
+  type AssistantMessage,
+} from "./server/aiSurfaces.ts";
+import { getOwnerEmails, requireOwner } from "./server/auth.ts";
+import { getCardPaymentAdapter } from "./server/payments.ts";
+import { publicRateLimiter } from "./server/rateLimit.ts";
+import {
+  CredentialsMissingError,
+  FirestoreRequestError,
+  deleteDoc,
+  enforceDatabaseIdOrExit,
+  getCredentialsStatus,
+  getDoc,
+  getFirestoreConfig,
+  listCollection,
+  patchDoc,
+  setDoc,
+} from "./server/firestore.ts";
+import { generateProductDraft } from "./server/gemini.ts";
+
+// R1: Exit immediately with the exact message if FIRESTORE_DATABASE_ID is missing or empty.
+// Only explicit non-production --dev-preview boots the UI shell without a DB id; it NEVER
+// substitutes "(default)", and every Firestore read/write still enforces assertDatabaseId().
+const IS_DEV_PREVIEW =
+  process.env.NODE_ENV !== "production" && process.argv.includes("--dev-preview");
+const FIRESTORE_DATABASE_ID = IS_DEV_PREVIEW
+  ? (process.env.FIRESTORE_DATABASE_ID ?? "").trim()
+  : enforceDatabaseIdOrExit();
+
+const app = express();
+app.set("trust proxy", 1);
+app.use(express.json({ limit: "4mb" }));
+
+function handleServerError(res: Response, err: unknown): void {
+  if (err instanceof CredentialsMissingError) {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  if (err instanceof FirestoreRequestError) {
+    res.status(err.status === 404 ? 404 : 502).json({
+      error: err.message,
+      collection: err.collection,
+      documentId: err.documentId,
+    });
+    return;
+  }
+  const message = err instanceof Error ? err.message : "Unexpected server error";
+  console.error("[server] error:", message);
+  res.status(500).json({ error: message });
+}
+
+function estimateDataUrlBytes(url: string): number {
+  const comma = url.indexOf(",");
+  if (comma === -1) return 0;
+  const b64 = url.slice(comma + 1);
+  return Math.floor((b64.length * 3) / 4);
+}
+
+function assertValidImageOrThrow(url: string, label: string): void {
+  if (!isValidImageUrl(url)) {
+    throw new Error(
+      `Invalid image for ${label}. Only JPEG/PNG base64 data URLs or safe paths are accepted; SVG data URLs are rejected.`
+    );
+  }
+  if (url.startsWith("data:image/")) {
+    const bytes = estimateDataUrlBytes(url);
+    if (bytes > 350 * 1024) {
+      throw new Error(
+        `Image ${label} exceeds 350 KB limit (${Math.round(bytes / 1024)} KB). Lower JPEG quality and retry.`
+      );
+    }
+  }
+}
+
+async function readSettingsOrDefault(): Promise<PublicSettings> {
+  if (getCredentialsStatus() === "missing") {
+    return { ...DEFAULT_PUBLIC_SETTINGS, adminEmails: getOwnerEmails() };
+  }
+  try {
+    const doc = await getDoc<PublicSettings>("settings", "public");
+    return doc ? { ...DEFAULT_PUBLIC_SETTINGS, ...doc } : { ...DEFAULT_PUBLIC_SETTINGS };
+  } catch {
+    return { ...DEFAULT_PUBLIC_SETTINGS };
+  }
+}
+
+async function incrementAiUsage(field: "productDrafts" | "assistantChats" | "replySuggestions"): Promise<void> {
+  if (getCredentialsStatus() === "missing") return;
+  const day = new Date().toISOString().slice(0, 10);
+  try {
+    const existing = await getDoc<Record<string, unknown>>("ai_usage", day);
+    const current = Number(existing?.[field] ?? 0);
+    await setDoc(
+      "ai_usage",
+      day,
+      {
+        date: day,
+        [field]: Number.isSafeInteger(current) ? current + 1 : 1,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.error("[ai_usage] failed to increment counter:", err instanceof Error ? err.message : err);
+  }
+}
+
+// ==================================================
+// Health & Public Config
+// ==================================================
+
+function readPublicServerConfig(): {
+  projectId: string;
+  firestoreDatabaseId: string;
+  credentials: "service-account" | "missing";
+} {
+  if (!IS_DEV_PREVIEW || FIRESTORE_DATABASE_ID) {
+    return getFirestoreConfig();
+  }
+  return {
+    projectId: (process.env.FIREBASE_PROJECT_ID || "").trim(),
+    firestoreDatabaseId: "",
+    credentials: getCredentialsStatus(),
+  };
+}
+
+app.get("/api/health", (_req: Request, res: Response) => {
+  const cfg = readPublicServerConfig();
+  res.json({
+    ok: true,
+    buildId: process.env.BUILD_ID || "midad-p1-dev",
+    projectId: cfg.projectId || "",
+    firestoreDatabaseId: FIRESTORE_DATABASE_ID,
+    credentials: cfg.credentials,
+  });
+});
+
+app.get("/api/config/public", async (_req: Request, res: Response) => {
+  const cfg = readPublicServerConfig();
+  const settings = await readSettingsOrDefault();
+  res.json({
+    firebase: {
+      apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || "",
+      authDomain:
+        process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || "",
+      projectId: cfg.projectId || process.env.VITE_FIREBASE_PROJECT_ID || "",
+      appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || "",
+      firestoreDatabaseId: FIRESTORE_DATABASE_ID,
+    },
+    ownerEmails: getOwnerEmails(),
+    credentials: cfg.credentials,
+    settings,
+    siteUrl: process.env.SITE_URL || process.env.APP_URL || "",
+  });
+});
+
+// ==================================================
+// Public Catalog (Read-Only Published Editions)
+// ==================================================
+
+app.get("/api/editions", async (_req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.json({ editions: [], credentials: "missing" });
+    return;
+  }
+  try {
+    const all = await listCollection<Edition>("editions", 100);
+    const published = all.filter((e) => e.status === "published" && isValidSlug(e.slug));
+    res.json({ editions: published, credentials: "service-account" });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.get("/api/editions/:slug", async (req: Request, res: Response) => {
+  const slug = String(req.params.slug || "");
+  if (!isValidSlug(slug)) {
+    res.status(400).json({ error: "Invalid edition slug" });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const ed = await getDoc<Edition>("editions", slug);
+    if (!ed || ed.status !== "published") {
+      res.status(404).json({ error: "Edition not found" });
+      return;
+    }
+    res.json({ edition: ed });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+// Rate-limited public routes helper
+function logRouteFail(route: string, status: number, reason: string): void {
+  console.error(`[api] route=${route} status=${status} reason=${reason.slice(0, 180)}`);
+}
+
+// ==================================================
+// Signed Artifact Delivery (GET /api/download/:token)
+// ==================================================
+
+async function handleSignedDownload(req: Request, res: Response): Promise<void> {
+  const token = String(req.params.token || "");
+  const verified = verifySignedDownloadToken(token);
+  if (!verified) {
+    logRouteFail("/api/download", 403, "invalid_or_expired_token");
+    res.status(403).json({ error: "الرابط غير صالح بعد." });
+    return;
+  }
+
+  // Confirm live order status is paid or delivered (never serve unpaid/rejected/refunded)
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+
+  try {
+    const order = await getDoc<Order>("orders", verified.orderCode);
+    if (
+      !order ||
+      (order.status !== "paid" && order.status !== "delivered") ||
+      order.editionSlug !== verified.slug
+    ) {
+      logRouteFail("/api/download", 403, `order_status=${order?.status || "missing"}`);
+      res.status(403).json({ error: "الرابط غير صالح بعد." });
+      return;
+    }
+
+    const pdfPath = resolveSafeDeliveryFile(verified.slug, `${verified.slug}.pdf`);
+    const zipPath = resolveSafeDeliveryFile(verified.slug, `${verified.slug}.zip`);
+    const coursePath = resolveSafeDeliveryFile(verified.slug, "course.json");
+
+    let targetFile = "";
+    let downloadName = "";
+    if (fs.existsSync(pdfPath)) {
+      targetFile = pdfPath;
+      downloadName = `${verified.slug}.pdf`;
+    } else if (fs.existsSync(zipPath)) {
+      targetFile = zipPath;
+      downloadName = `${verified.slug}.zip`;
+    } else if (fs.existsSync(coursePath)) {
+      targetFile = coursePath;
+      downloadName = `${verified.slug}-course.json`;
+    }
+
+    if (!targetFile) {
+      logRouteFail("/api/download", 404, "artifact_missing");
+      res.status(404).json({ error: "ملف الإصدار غير متاح حالياً." });
+      return;
+    }
+
+    // Second download is allowed and counted
+    const nextCount = Number(order.downloadCount ?? 0) + 1;
+    await patchDoc("orders", order.code, {
+      downloadCount: nextCount,
+      lastDownloadedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
+    res.sendFile(targetFile);
+  } catch (err) {
+    handleServerError(res, err);
+  }
+}
+
+app.get("/api/download/:token", publicRateLimiter, handleSignedDownload);
+app.get("/api/delivery/:token", publicRateLimiter, handleSignedDownload);
+
+// ==================================================
+// Prompt 2 Public API: Discounts, Order Status, Assistant, Payments
+// ==================================================
+
+app.post("/api/discount/check", publicRateLimiter, async (req: Request, res: Response) => {
+  const code = String(req.body?.code || "").trim().toUpperCase();
+  const editionSlug = String(req.body?.editionSlug || "").trim();
+
+  if (!code || !isValidSlug(editionSlug)) {
+    res.status(400).json({ ok: false, reason: "يرجى إدخال كود خصم صالح." });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ ok: false, reason: "server credentials missing" });
+    return;
+  }
+  try {
+    const [ed, disc] = await Promise.all([
+      getDoc<Edition>("editions", editionSlug),
+      getDoc<Discount>("discounts", code),
+    ]);
+    if (!ed || ed.status !== "published") {
+      res.status(404).json({ ok: false, reason: "هذا المنتج غير متاح." });
+      return;
+    }
+    if (!disc || disc.active !== true) {
+      res.json({ ok: false, reason: "كود الخصم غير صالح أو غير نشط." });
+      return;
+    }
+    if (disc.minEGPMinor && ed.priceEGPMinor < disc.minEGPMinor) {
+      res.json({ ok: false, reason: "قيمة الطلب أقل من الحد الأدنى لهذا الكود." });
+      return;
+    }
+    const discountAmountEGPMinor = computeDiscountAmountMinor(ed.priceEGPMinor, disc);
+    assertMoney(discountAmountEGPMinor, "discountAmountEGPMinor");
+    const totalEGPMinor = ed.priceEGPMinor - discountAmountEGPMinor;
+    assertMoney(totalEGPMinor, "totalEGPMinor");
+
+    res.json({
+      ok: true,
+      code,
+      kind: disc.kind,
+      valueMinor: disc.valueMinor || 0,
+      discountAmountEGPMinor,
+      totalEGPMinor,
+    });
+  } catch (err) {
+    logRouteFail("/api/discount/check", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: Response) => {
+  const code = String(req.params.code || "").trim().toUpperCase();
+  if (!isValidOrderCode(code)) {
+    res.status(400).json({ error: "صيغة كود الطلب غير صحيحة." });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "لا يوجد طلب مطابق لهذا الكود." });
+      return;
+    }
+    // Never expose PII, contact, email, phone, or receipt on this public endpoint
+    res.json({
+      code: order.code,
+      status: order.status,
+      statusLabelAr: ORDER_STATUS_LABELS[order.status]?.ar || order.status,
+      editionTitle: order.items?.[0]?.title || order.editionSlug,
+    });
+  } catch (err) {
+    logRouteFail("/api/order-status", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/assistant", publicRateLimiter, async (req: Request, res: Response) => {
+  const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : [];
+  const messages: AssistantMessage[] = rawMessages
+    .filter((m: unknown) => m && typeof m === "object")
+    .slice(-10)
+    .map((m: Record<string, unknown>) => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      text: String(m.text || "").slice(0, 1200),
+    }))
+    .filter((m: AssistantMessage) => m.text.trim().length > 0);
+
+  const page = typeof req.body?.page === "string" ? req.body.page.slice(0, 120) : "/";
+  const settings = await readSettingsOrDefault();
+
+  let editions: Edition[] = [];
+  let orderLookup: { code: string; status: string; editionTitle: string } | null = null;
+
+  if (getCredentialsStatus() === "service-account") {
+    try {
+      const all = await listCollection<Edition>("editions", 100);
+      editions = all.filter((e) => e.status === "published" && isValidSlug(e.slug));
+    } catch (err) {
+      logRouteFail("/api/assistant", 502, err instanceof Error ? err.message : "editions_read");
+    }
+
+    const lastUser = [...messages].reverse().find((m) => m.role === "user")?.text || "";
+    const maybeCode = extractOrderCodeFromText(lastUser);
+    if (maybeCode) {
+      try {
+        const ord = await getDoc<Order>("orders", maybeCode);
+        if (ord) {
+          orderLookup = {
+            code: ord.code,
+            status: ord.status,
+            editionTitle: ord.items?.[0]?.title || ord.editionSlug,
+          };
+        }
+      } catch {
+        // leave null
+      }
+    }
+  }
+
+  try {
+    const out = await runCustomerAssistant({
+      messages,
+      page,
+      editions,
+      settings,
+      orderLookup,
+    });
+    await incrementAiUsage("assistantChats");
+    res.json({
+      reply: out.reply,
+      recommended: out.recommended.map((e) => ({
+        slug: e.slug,
+        title: e.title,
+        subtitle: e.subtitle,
+        priceEGPMinor: e.priceEGPMinor,
+        priceUSDMinor: e.priceUSDMinor,
+        coverImageUrl: e.coverImageUrl,
+        type: e.type,
+      })),
+      fallback: out.fallback,
+      whatsappNumber: out.whatsappNumber,
+    });
+  } catch (err) {
+    logRouteFail("/api/assistant", 500, err instanceof Error ? err.message : "err");
+    res.status(500).json({ error: "تعذر الرد حالياً، تواصل معنا عبر واتساب." });
+  }
+});
+
+// Card payment adapter endpoints (501 until live provider test passes)
+app.post("/api/payments/checkout", publicRateLimiter, async (req: Request, res: Response) => {
+  const settings = await readSettingsOrDefault();
+  const adapter = getCardPaymentAdapter();
+  if (!settings.cardEnabled || !adapter.isConfigured()) {
+    res.status(501).json({
+      error: "الدفع بالبطاقة غير مفعّل بعد على هذا المتجر.",
+      provider: adapter.providerName,
+    });
+    return;
+  }
+  try {
+    const result = await adapter.createCheckout(req.body);
+    res.json(result);
+  } catch (err) {
+    const status = (err as Error & { status?: number }).status || 501;
+    logRouteFail("/api/payments/checkout", status, err instanceof Error ? err.message : "err");
+    res.status(status).json({ error: err instanceof Error ? err.message : "Payment error" });
+  }
+});
+
+app.post("/api/payments/webhook", async (req: Request, res: Response) => {
+  const adapter = getCardPaymentAdapter();
+  if (!adapter.isConfigured()) {
+    res.status(501).json({ error: "Card webhook not configured" });
+    return;
+  }
+  const verify = await adapter.verifyWebhook(JSON.stringify(req.body || {}), req.headers);
+  if (!verify.ok) {
+    res.status(400).json({ ok: false, reason: verify.reason });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+// ==================================================
+// Owner-Only Orders Lifecycle (/api/orders/*)
+// ==================================================
+
+async function appendOrderTransition(
+  order: Order,
+  nextStatus: OrderStatus,
+  ownerEmail: string,
+  extra: Record<string, unknown> = {},
+  note?: string
+): Promise<Order> {
+  const now = new Date().toISOString();
+  const entry: OrderTimelineEntry = {
+    status: nextStatus,
+    at: now,
+    by: ownerEmail,
+    ...(note ? { note } : {}),
+  };
+  const timeline = [...(order.timeline ?? []), entry];
+  const patch: Record<string, unknown> = {
+    status: nextStatus,
+    timeline,
+    updatedAt: now,
+    ...extra,
+  };
+  // Never overwrite code, totalEGPMinor, or customer fields
+  delete patch.code;
+  delete patch.totalEGPMinor;
+  await patchDoc("orders", order.code, patch);
+  return { ...order, ...patch } as Order;
+}
+
+app.get("/api/orders", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const statusFilter = String(req.query.status || "").trim();
+    const cursor = String(req.query.cursor || "").trim();
+    const all = await listCollection<Order>("orders", 100);
+    all.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+
+    const counts: Record<string, number> = { all: all.length };
+    for (const o of all) {
+      counts[o.status] = (counts[o.status] || 0) + 1;
+    }
+
+    const filtered = statusFilter && statusFilter !== "all"
+      ? all.filter((o) => o.status === statusFilter)
+      : all;
+
+    let startIdx = 0;
+    if (cursor) {
+      const idx = filtered.findIndex((o) => o.code === cursor);
+      if (idx >= 0) startIdx = idx + 1;
+    }
+    const pageSize = 20;
+    const page = filtered.slice(startIdx, startIdx + pageSize);
+    const nextCursor =
+      startIdx + pageSize < filtered.length ? page[page.length - 1]?.code || null : null;
+
+    res.json({ orders: page, counts, nextCursor });
+  } catch (err) {
+    logRouteFail("/api/orders", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/orders/:code/approve", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const code = String(req.params.code || "").toUpperCase();
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+    const token = createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60);
+    const downloadUrl = `/api/download/${token}`;
+    const ownerEmail = (req as Request & { owner?: { email: string } }).owner?.email || "owner";
+    const updated = await appendOrderTransition(
+      order,
+      "paid",
+      ownerEmail,
+      { paidAt: new Date().toISOString(), downloadUrl },
+      "تم تأكيد الدفع وإصدار رابط تحميل لمدة 7 أيام."
+    );
+    res.json({ ok: true, order: updated, downloadUrl });
+  } catch (err) {
+    logRouteFail("/api/orders/approve", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/orders/:code/request-proof", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const code = String(req.params.code || "").toUpperCase();
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+    const ownerEmail = (req as Request & { owner?: { email: string } }).owner?.email || "owner";
+    const updated = await appendOrderTransition(
+      order,
+      "awaiting_transfer",
+      ownerEmail,
+      {},
+      "تم طلب إثبات تحويل أوضح من العميل."
+    );
+    res.json({ ok: true, order: updated });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/orders/:code/reject", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const code = String(req.params.code || "").toUpperCase();
+    const reason = String(req.body?.reason || "").trim().slice(0, 300);
+    if (!reason) {
+      res.status(400).json({ error: "يرجى ذكر سبب الرفض." });
+      return;
+    }
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+    const ownerEmail = (req as Request & { owner?: { email: string } }).owner?.email || "owner";
+    const updated = await appendOrderTransition(
+      order,
+      "rejected",
+      ownerEmail,
+      { rejectionReason: reason },
+      `رفض الطلب: ${reason}`
+    );
+    res.json({ ok: true, order: updated });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/orders/:code/deliver", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const code = String(req.params.code || "").toUpperCase();
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+    const downloadUrl =
+      order.downloadUrl ||
+      `/api/download/${createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60)}`;
+    const baseUrl = (process.env.SITE_URL || process.env.APP_URL || "").replace(/\/+$/, "");
+    const fullLink = baseUrl ? `${baseUrl}${downloadUrl}` : downloadUrl;
+    const ownerEmail = (req as Request & { owner?: { email: string } }).owner?.email || "owner";
+    const updated = await appendOrderTransition(
+      order,
+      "delivered",
+      ownerEmail,
+      { downloadUrl },
+      "تم تجهيز رسالة التسليم للمالك لإرسالها للعميل."
+    );
+    const whatsappText = `أهلاً ${order.customerName}، تم تأكيد طلبك من مداد (${order.code}) — ${
+      order.items?.[0]?.title || order.editionSlug
+    }.\nرابط التحميل (صالح لمدة 7 أيام):\n${fullLink}`;
+    res.json({ ok: true, order: updated, whatsappText });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/orders/:code/refund", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const code = String(req.params.code || "").toUpperCase();
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+    const ownerEmail = (req as Request & { owner?: { email: string } }).owner?.email || "owner";
+    const updated = await appendOrderTransition(
+      order,
+      "refunded",
+      ownerEmail,
+      {},
+      "تم تسجيل الاسترداد وإيقاف صلاحية رابط التحميل."
+    );
+    res.json({ ok: true, order: updated });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/orders/:code/reissue-link", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const code = String(req.params.code || "").toUpperCase();
+    const order = await getDoc<Order>("orders", code);
+    if (!order || (order.status !== "paid" && order.status !== "delivered")) {
+      res.status(403).json({ error: "الرابط غير صالح بعد." });
+      return;
+    }
+    const token = createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60);
+    const downloadUrl = `/api/download/${token}`;
+    await patchDoc("orders", order.code, {
+      downloadUrl,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({ ok: true, downloadUrl });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+// ==================================================
+// Owner-Only Reply Copilot (/api/copilot)
+// ==================================================
+
+app.get("/api/copilot/threads", requireOwner, async (_req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const threads = await listCollection<ReplyThread>("reply_threads", 30);
+    threads.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    const day = new Date().toISOString().slice(0, 10);
+    const usage = await getDoc<Record<string, unknown>>("ai_usage", day);
+    const usedToday = Number(usage?.replySuggestions ?? 0);
+    res.json({ threads: threads.slice(0, 20), usedToday, dailyLimit: 100 });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/copilot", requireOwner, async (req: Request, res: Response) => {
+  const customerMessage = String(req.body?.customerMessage || "").trim().slice(0, 2500);
+  const explicitCode = String(req.body?.orderCode || "").trim().toUpperCase();
+  if (!customerMessage) {
+    res.status(400).json({ error: "الصق رسالة العميل أولاً." });
+    return;
+  }
+
+  const day = new Date().toISOString().slice(0, 10);
+  if (getCredentialsStatus() === "service-account") {
+    const usage = await getDoc<Record<string, unknown>>("ai_usage", day);
+    const usedToday = Number(usage?.replySuggestions ?? 0);
+    if (usedToday >= 100) {
+      res.status(429).json({ error: "وصلت لحد اليوم، حاول غدًا." });
+      return;
+    }
+  }
+
+  const settings = await readSettingsOrDefault();
+  const codeToCheck = explicitCode || extractOrderCodeFromText(customerMessage) || "";
+
+  let matchedOrder: Order | null = null;
+  let matchedEdition: Edition | null = null;
+  if (codeToCheck && isValidOrderCode(codeToCheck) && getCredentialsStatus() === "service-account") {
+    try {
+      matchedOrder = await getDoc<Order>("orders", codeToCheck);
+      if (matchedOrder?.editionSlug) {
+        matchedEdition = await getDoc<Edition>("editions", matchedOrder.editionSlug);
+      }
+    } catch {
+      matchedOrder = null;
+    }
+  }
+
+  try {
+    const out = await runReplyCopilot({
+      customerMessage,
+      orderCode: codeToCheck || undefined,
+      matchedOrder,
+      matchedEdition,
+      settings,
+    });
+
+    const thread: ReplyThread = {
+      id: `rt_${crypto.randomBytes(6).toString("hex")}`,
+      customerMessage,
+      replies: [out.short, out.warm, out.firm],
+      factsUsed: out.factsUsed,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (getCredentialsStatus() === "service-account") {
+      await setDoc("reply_threads", thread.id, thread as unknown as Record<string, unknown>);
+      await incrementAiUsage("replySuggestions");
+    }
+
+    res.json({
+      ok: true,
+      short: out.short,
+      warm: out.warm,
+      firm: out.firm,
+      factsUsed: out.factsUsed,
+      orderMatched: Boolean(matchedOrder),
+      fallback: out.fallback,
+      thread,
+    });
+  } catch (err) {
+    logRouteFail("/api/copilot", 502, err instanceof Error ? err.message : "err");
+    res.status(502).json({ error: "تعذر توليد الردود حالياً." });
+  }
+});
+
+// ==================================================
+// Owner-Only Studio API (/api/studio/* & /api/generate/*)
+// ==================================================
+
+app.get("/api/studio/summary", requireOwner, async (_req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const [products, editions, orders] = await Promise.all([
+      listCollection<Product>("products", 100),
+      listCollection<Edition>("editions", 100),
+      listCollection<{ status?: string }>("orders", 100),
+    ]);
+    const drafts = products.filter((p) => p.status === "draft").length;
+    const ready = products.filter((p) => p.status === "ready").length;
+    const published = editions.filter((e) => e.status === "published").length;
+    const waitingOrders = orders.filter(
+      (o) => o.status === "pending_review" || o.status === "awaiting_transfer"
+    ).length;
+
+    let dailyDecision = "ابدأ بإنشاء أول منتج رقمي في المصنع ونشره إلى المتجر.";
+    let dailyActionHref = "/app/make/new";
+    if (waitingOrders > 0) {
+      dailyDecision = `لديك ${waitingOrders} طلبات بانتظار المراجعة والاعتماد.`;
+      dailyActionHref = "/app/today";
+    } else if (ready > 0) {
+      const nextReady = products.find((p) => p.status === "ready");
+      dailyDecision = `المنتج "${nextReady?.title || ""}" جاهز للمراجعة والنشر.`;
+      dailyActionHref = nextReady ? `/app/prepare/${nextReady.id}` : "/app/products";
+    } else if (drafts > 0) {
+      const nextDraft = products.find((p) => p.status === "draft");
+      dailyDecision = `استكمل تحرير المسودة "${nextDraft?.title || ""}" وتوليد الغلاف.`;
+      dailyActionHref = nextDraft ? `/app/make/${nextDraft.id}` : "/app/products";
+    }
+
+    res.json({
+      counts: {
+        productsTotal: products.length,
+        drafts,
+        ready,
+        published,
+        waitingOrders,
+      },
+      dailyDecision,
+      dailyActionHref,
+      recentProducts: products
+        .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""))
+        .slice(0, 6),
+    });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.get("/api/studio/products", requireOwner, async (_req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const products = await listCollection<Product>("products", 100);
+    products.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+    res.json({ products });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.get("/api/studio/products/:id", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const id = String(req.params.id || "");
+    const product = await getDoc<Product>("products", id);
+    if (!product) {
+      res.status(404).json({ error: "Product not found" });
+      return;
+    }
+    res.json({ product });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/studio/products", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const body = req.body as Record<string, unknown>;
+    const type = String(body.type || "ebook") as Product["type"];
+    if (!(type in PRODUCT_TYPE_META)) {
+      res.status(400).json({ error: "Invalid product type" });
+      return;
+    }
+    const now = new Date().toISOString();
+    const id = `prd_${crypto.randomBytes(6).toString("hex")}`;
+    const priceEGPMinor = body.priceEGPString
+      ? parsePriceToMinor(String(body.priceEGPString))
+      : 0;
+    const priceUSDMinor = body.priceUSDString
+      ? parsePriceToMinor(String(body.priceUSDString))
+      : 0;
+    assertMoney(priceEGPMinor, "priceEGPMinor");
+    assertMoney(priceUSDMinor, "priceUSDMinor");
+
+    const title = String(body.title || "").trim().slice(0, 180);
+    if (!title) {
+      res.status(400).json({ error: "Title is required" });
+      return;
+    }
+    const product: Product = {
+      id,
+      type,
+      title,
+      titleEn: String(body.titleEn || "").trim().slice(0, 180),
+      subtitle: String(body.subtitle || "").trim().slice(0, 240),
+      description: String(body.description || "").trim().slice(0, 2000),
+      descriptionEn: String(body.descriptionEn || "").trim().slice(0, 2000),
+      language: body.language === "en" ? "en" : "ar",
+      targetMarket:
+        body.targetMarket === "GULF" || body.targetMarket === "WORLD"
+          ? body.targetMarket
+          : "EG",
+      items: [],
+      features: [],
+      assets: [],
+      designConfig: { theme: "navy-gold" },
+      status: "draft",
+      priceEGPMinor,
+      priceUSDMinor,
+      deliveryKind: PRODUCT_TYPE_META[type].deliveryKind,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await setDoc("products", id, product as unknown as Record<string, unknown>);
+    res.status(201).json({ product });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.patch("/api/studio/products/:id", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const id = String(req.params.id || "");
+    const existing = await getDoc<Product>("products", id);
+    if (!existing) {
+      res.status(404).json({ error: "Product not found" });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const patch: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+
+    if (typeof body.title === "string") patch.title = body.title.trim().slice(0, 180);
+    if (typeof body.titleEn === "string") patch.titleEn = body.titleEn.trim().slice(0, 180);
+    if (typeof body.subtitle === "string") patch.subtitle = body.subtitle.trim().slice(0, 240);
+    if (typeof body.description === "string") patch.description = body.description.trim().slice(0, 2000);
+    if (typeof body.descriptionEn === "string") patch.descriptionEn = body.descriptionEn.trim().slice(0, 2000);
+    if (body.language === "ar" || body.language === "en") patch.language = body.language;
+    if (body.targetMarket === "EG" || body.targetMarket === "GULF" || body.targetMarket === "WORLD") {
+      patch.targetMarket = body.targetMarket;
+    }
+    if (Array.isArray(body.items)) patch.items = body.items;
+    if (Array.isArray(body.features)) patch.features = body.features.map(String).slice(0, 8);
+    if (Array.isArray(body.assets)) patch.assets = body.assets;
+
+    if (typeof body.priceEGPString === "string" && body.priceEGPString.trim() !== "") {
+      const minor = parsePriceToMinor(body.priceEGPString);
+      assertMoney(minor, "priceEGPMinor");
+      patch.priceEGPMinor = minor;
+    }
+    if (typeof body.priceUSDString === "string" && body.priceUSDString.trim() !== "") {
+      const minor = parsePriceToMinor(body.priceUSDString);
+      assertMoney(minor, "priceUSDMinor");
+      patch.priceUSDMinor = minor;
+    }
+
+    if (body.designConfig && typeof body.designConfig === "object") {
+      const dc = body.designConfig as Record<string, unknown>;
+      const nextDc: Record<string, unknown> = {
+        ...existing.designConfig,
+        theme: "navy-gold",
+      };
+      if (typeof dc.coverTitle === "string") nextDc.coverTitle = dc.coverTitle.slice(0, 180);
+      if (typeof dc.coverSubtitle === "string") nextDc.coverSubtitle = dc.coverSubtitle.slice(0, 240);
+      if (typeof dc.coverFormatLabel === "string") nextDc.coverFormatLabel = dc.coverFormatLabel.slice(0, 60);
+      if (typeof dc.coverImageUrl === "string" && dc.coverImageUrl) {
+        assertValidImageOrThrow(dc.coverImageUrl, "coverImageUrl");
+        nextDc.coverImageUrl = dc.coverImageUrl;
+      }
+      if (Array.isArray(dc.previewImages)) {
+        const sanitized = dc.previewImages.map(String);
+        sanitized.forEach((img, idx) =>
+          assertValidImageOrThrow(img, `previewImages[${idx}]`)
+        );
+        nextDc.previewImages = sanitized.slice(0, 3);
+      }
+      patch.designConfig = nextDc;
+    }
+
+    if (body.status === "draft" || body.status === "ready") {
+      patch.status = body.status;
+    }
+
+    await patchDoc("products", id, patch);
+    const updated = { ...existing, ...patch } as Product;
+    res.json({ product: updated });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.delete("/api/studio/products/:id", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    await deleteDoc("products", String(req.params.id || ""));
+    res.json({ ok: true });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+// ==================================================
+// Server-side Product Draft Generation (Gemini Interactions API)
+// ==================================================
+
+app.post("/api/generate/product", requireOwner, async (req: Request, res: Response) => {
+  const parsed = generateProductRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "بيانات طلب التوليد غير صالحة",
+      details: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+    });
+    return;
+  }
+
+  const input = parsed.data;
+  const credentials = getCredentialsStatus();
+  const settings = await readSettingsOrDefault();
+
+  try {
+    const result = await generateProductDraft({
+      type: input.type,
+      title: input.title,
+      description: input.description,
+      language: input.language,
+      targetMarket: input.targetMarket,
+      itemCount: input.itemCount,
+      settings,
+    });
+
+    await incrementAiUsage("productDrafts");
+
+    const gen = result.data as {
+      title: string;
+      titleEn: string;
+      subtitle: string;
+      description: string;
+      descriptionEn: string;
+      features: string[];
+      items: Product["items"];
+    };
+
+    const now = new Date().toISOString();
+    let savedProduct: Product | null = null;
+
+    if (credentials === "service-account" && input.productId) {
+      const existing = await getDoc<Product>("products", input.productId);
+      if (existing) {
+        const patch: Partial<Product> = {
+          type: input.type,
+          title: gen.title,
+          titleEn: gen.titleEn,
+          subtitle: gen.subtitle,
+          description: gen.description,
+          descriptionEn: gen.descriptionEn,
+          features: gen.features,
+          items: gen.items,
+          language: input.language,
+          targetMarket: input.targetMarket,
+          deliveryKind: PRODUCT_TYPE_META[input.type].deliveryKind,
+          status: "draft",
+          updatedAt: now,
+        };
+        await patchDoc("products", input.productId, patch as Record<string, unknown>);
+        savedProduct = { ...existing, ...patch };
+      }
+    }
+
+    res.json({
+      ok: true,
+      attempts: result.attempts,
+      model: result.model,
+      generated: gen,
+      product: savedProduct,
+      credentials,
+      progress: `تم إنشاء المسودة بنجاح والتحقق من المخطط (${result.attempts} محاولة).`,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "فشل توليد المسودة";
+    res.status(502).json({ error: msg, status: "draft" });
+  }
+});
+
+// ==================================================
+// Idempotent Publish -> editions/{slug} + Real Artifacts (delivery/{slug}/)
+// ==================================================
+
+app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+
+  try {
+    const id = String(req.params.id || "");
+    const product = await getDoc<Product>("products", id);
+    if (!product) {
+      res.status(404).json({ error: "Product not found" });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    if (body.confirmed !== true) {
+      res.status(400).json({ error: "يجب تأكيد الموافقة على السعر والمحتوى قبل النشر" });
+      return;
+    }
+
+    const priceEGPMinor =
+      typeof body.priceEGPString === "string"
+        ? parsePriceToMinor(body.priceEGPString)
+        : product.priceEGPMinor;
+    const priceUSDMinor =
+      typeof body.priceUSDString === "string" && body.priceUSDString.trim()
+        ? parsePriceToMinor(body.priceUSDString)
+        : product.priceUSDMinor;
+
+    assertMoney(priceEGPMinor, "priceEGPMinor");
+    assertMoney(priceUSDMinor, "priceUSDMinor");
+    if (priceEGPMinor <= 0) {
+      res.status(400).json({ error: "السعر بالجنيه يجب أن يكون أكبر من صفر" });
+      return;
+    }
+
+    const coverImageUrl = String(
+      body.coverImageUrl || product.designConfig?.coverImageUrl || ""
+    );
+    const previewImages = Array.isArray(body.previewImages)
+      ? body.previewImages.map(String)
+      : product.designConfig?.previewImages ?? [];
+
+    assertValidImageOrThrow(coverImageUrl, "coverImageUrl");
+    if (previewImages.length !== 3) {
+      res.status(400).json({ error: "مطلوب 3 صور معاينة بالضبط قبل النشر" });
+      return;
+    }
+    previewImages.forEach((img, idx) =>
+      assertValidImageOrThrow(img, `previewImages[${idx}]`)
+    );
+
+    const meta = PRODUCT_TYPE_META[product.type];
+    const slug =
+      product.slug && isValidSlug(product.slug)
+        ? product.slug
+        : toEditionSlug(product.titleEn || product.title, product.id);
+
+    const settings = await readSettingsOrDefault();
+    const now = new Date().toISOString();
+
+    const editionDraft: Edition = {
+      slug,
+      productId: product.id,
+      type: product.type,
+      title: product.title,
+      titleEn: product.titleEn || product.title,
+      subtitle: product.subtitle || product.designConfig?.coverSubtitle || "",
+      description: product.description,
+      priceEGPMinor,
+      priceUSDMinor,
+      pages: product.items.length,
+      format: product.language === "ar" ? meta.formatLabelAr : meta.formatLabelEn,
+      coverImageUrl,
+      previewImages,
+      features: product.features ?? [],
+      deliveryKind: meta.deliveryKind,
+      downloadPath: "",
+      status: "published",
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // Build real server-side artifact in delivery/{slug}/
+    const artifact = await buildEditionArtifact(
+      { ...product, priceEGPMinor, priceUSDMinor },
+      editionDraft,
+      settings
+    );
+    editionDraft.downloadPath = artifact.relativePath;
+    editionDraft.pages = artifact.pages;
+
+    // Idempotent merge write to editions/{slug}
+    await setDoc("editions", slug, editionDraft as unknown as Record<string, unknown>, {
+      merge: true,
+    });
+
+    await patchDoc("products", product.id, {
+      status: "published",
+      slug,
+      priceEGPMinor,
+      priceUSDMinor,
+      deliveryKind: meta.deliveryKind,
+      downloadPath: artifact.relativePath,
+      designConfig: {
+        ...product.designConfig,
+        coverImageUrl,
+        previewImages,
+      },
+      updatedAt: now,
+    });
+
+    res.json({
+      ok: true,
+      edition: editionDraft,
+      artifact,
+    });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+// ==================================================
+// Static / Vite SPA Hosting
+// ==================================================
+
+async function start(): Promise<void> {
+  const isProd = process.env.NODE_ENV === "production";
+  if (isProd) {
+    const distDir = path.resolve(process.cwd(), "dist");
+    app.use(express.static(distDir));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distDir, "index.html"));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true, hmr: false, watch: null },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  }
+
+  const port = Number(process.env.PORT || 3000);
+  app.listen(port, "0.0.0.0", () => {
+    const creds = getCredentialsStatus();
+    console.log(
+      `[midad] server listening on http://0.0.0.0:${port} db=${FIRESTORE_DATABASE_ID} credentials=${creds}`
+    );
+  });
+}
+
+start().catch((err) => {
+  console.error("[midad] fatal boot error:", err);
+  process.exit(1);
+});

@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Factory-side digital product draft or published source document.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["ebook", "digital", "bundle", "social_pack", "template", "course"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "descriptionEn": { "type": "string", "maxLength": 2000 },
+        "language": { "type": "string", "enum": ["ar", "en"] },
+        "targetMarket": { "type": "string", "enum": ["EG", "GULF", "WORLD"] },
+        "items": { "type": "array" },
+        "assets": { "type": "array" },
+        "designConfig": { "type": "object" },
+        "status": { "type": "string", "enum": ["draft", "ready", "published"] },
+        "priceEGPMinor": { "type": "integer", "minimum": 0 },
+        "priceUSDMinor": { "type": "integer", "minimum": 0 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["type", "title", "language", "targetMarket", "status", "priceEGPMinor", "priceUSDMinor"]
+    },
+    "Edition": {
+      "title": "Edition",
+      "description": "Public storefront edition, exactly one per product.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "pattern": "^[a-z0-9-]{3,80}$" },
+        "productId": { "type": "string" },
+        "type": { "type": "string", "enum": ["ebook", "digital", "bundle", "social_pack", "template", "course"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "titleEn": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "priceEGPMinor": { "type": "integer", "minimum": 0 },
+        "priceUSDMinor": { "type": "integer", "minimum": 0 },
+        "pages": { "type": "integer", "minimum": 0 },
+        "format": { "type": "string" },
+        "coverImageUrl": { "type": "string" },
+        "previewImages": { "type": "array", "maxItems": 3 },
+        "features": { "type": "array" },
+        "deliveryKind": { "type": "string", "enum": ["file", "bundle", "course"] },
+        "downloadPath": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["slug", "productId", "type", "title", "priceEGPMinor", "status"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Buyer order created publicly with exact integer minor price verification.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "pattern": "^MDD-[A-Z0-9]{12}$" },
+        "editionSlug": { "type": "string", "pattern": "^[a-z0-9-]{3,80}$" },
+        "items": { "type": "array", "minItems": 1, "maxItems": 1 },
+        "totalEGPMinor": { "type": "integer", "minimum": 0 },
+        "currency": { "type": "string", "enum": ["EGP", "USD"] },
+        "discountCode": { "type": "string" },
+        "discountAmountEGPMinor": { "type": "integer", "minimum": 0 },
+        "paymentMethod": { "type": "string", "enum": ["instapay", "wallet", "card", "bank"] },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerContact": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "receiptUrl": { "type": "string", "maxLength": 380000 },
+        "status": { "type": "string", "enum": ["pending_review", "awaiting_transfer", "paid", "delivered", "rejected", "refunded"] }
+      },
+      "required": ["code", "editionSlug", "items", "totalEGPMinor", "customerName", "customerContact", "status", "createdAt"]
+    },
+    "PublicSettings": {
+      "title": "PublicSettings",
+      "description": "Public brand, payment, and policy settings.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string" },
+        "supportEmail": { "type": "string" },
+        "whatsappNumber": { "type": "string" },
+        "instapayHandle": { "type": "string" },
+        "walletNumber": { "type": "string" },
+        "bankNote": { "type": "string" },
+        "cardProvider": { "type": "string", "enum": ["none", "paymob", "stripe"] },
+        "cardEnabled": { "type": "boolean" },
+        "currencyMode": { "type": "string" },
+        "rateUSDToEGP": { "type": "string" },
+        "refundPolicy": { "type": "string" },
+        "licenseLine": { "type": "string" },
+        "adminEmails": { "type": "array" }
+      }
+    },
+    "Discount": {
+      "title": "Discount",
+      "description": "Coupon discount definition using integer minor units or percent.",
+      "type": "object",
+      "properties": {
+        "active": { "type": "boolean" },
+        "kind": { "type": "string", "enum": ["fixed", "percent"] },
+        "valueMinor": { "type": "integer", "minimum": 0 },
+        "percent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "minEGPMinor": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "AiUsage": {
+      "title": "AiUsage",
+      "description": "Daily AI feature usage counters.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "productDrafts": { "type": "integer", "minimum": 0 },
+        "assistantChats": { "type": "integer", "minimum": 0 },
+        "replySuggestions": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ReplyThread": {
+      "title": "ReplyThread",
+      "description": "Saved customer support thread with three suggested replies and grounded facts.",
+      "type": "object",
+      "properties": {
+        "customerMessage": { "type": "string" },
+        "replies": { "type": "array" },
+        "factsUsed": { "type": "array" },
+        "createdAt": { "type": "string" }
+      }
+    }
+  },
+  "firestore": {
+    "/products/{id}": { "schema": { "$ref": "#/entities/Product" }, "description": "Owner-only factory products" },
+    "/editions/{slug}": { "schema": { "$ref": "#/entities/Edition" }, "description": "Public storefront editions" },
+    "/orders/{code}": { "schema": { "$ref": "#/entities/Order" }, "description": "Orders with public create and owner management" },
+    "/settings/public": { "schema": { "$ref": "#/entities/PublicSettings" }, "description": "Public brand and payment settings" },
+    "/discounts/{code}": { "schema": { "$ref": "#/entities/Discount" }, "description": "Discount codes" },
+    "/ai_usage/{day}": { "schema": { "$ref": "#/entities/AiUsage" }, "description": "Daily AI counters" },
+    "/reply_threads/{id}": { "schema": { "$ref": "#/entities/ReplyThread" }, "description": "Support reply threads" }
+  }
+}

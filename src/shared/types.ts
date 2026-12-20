@@ -1,0 +1,387 @@
+export const DB_ID_REQUIRED_MESSAGE =
+  "FIRESTORE_DATABASE_ID is required; refusing to fall back to (default)";
+
+export type ProductType =
+  | "ebook"
+  | "digital"
+  | "bundle"
+  | "social_pack"
+  | "template"
+  | "course";
+
+export type ProductLanguage = "ar" | "en";
+export type TargetMarket = "EG" | "GULF" | "WORLD";
+export type ProductStatus = "draft" | "ready" | "published";
+export type EditionStatus = "draft" | "published";
+export type DeliveryKind = "file" | "bundle" | "course";
+
+export type OrderStatus =
+  | "pending_review"
+  | "awaiting_transfer"
+  | "paid"
+  | "delivered"
+  | "rejected"
+  | "refunded";
+
+export type PaymentMethod = "instapay" | "wallet" | "card" | "bank";
+
+export interface ContentChapterItem {
+  title: string;
+  body: string;
+  keyTakeaway: string;
+}
+
+export interface PackAssetItem {
+  name: string;
+  note: string;
+}
+
+export type ProductItem = ContentChapterItem | PackAssetItem;
+
+export interface ProductAsset {
+  kind: string;
+  name: string;
+  url: string;
+}
+
+export interface DesignConfig {
+  theme: "navy-gold";
+  coverTitle?: string;
+  coverSubtitle?: string;
+  coverFormatLabel?: string;
+  coverImageUrl?: string;
+  previewImages?: string[];
+  accentRule?: boolean;
+}
+
+export interface Product {
+  id: string;
+  type: ProductType;
+  title: string;
+  titleEn: string;
+  subtitle?: string;
+  description: string;
+  descriptionEn: string;
+  language: ProductLanguage;
+  targetMarket: TargetMarket;
+  items: ProductItem[];
+  features?: string[];
+  assets: ProductAsset[];
+  designConfig: DesignConfig;
+  status: ProductStatus;
+  priceEGPMinor: number;
+  priceUSDMinor: number;
+  slug?: string;
+  deliveryKind?: DeliveryKind;
+  downloadPath?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Edition {
+  slug: string;
+  productId: string;
+  type: ProductType;
+  title: string;
+  titleEn: string;
+  subtitle: string;
+  description: string;
+  priceEGPMinor: number;
+  priceUSDMinor: number;
+  pages: number;
+  format: string;
+  coverImageUrl: string;
+  previewImages: string[];
+  features: string[];
+  deliveryKind: DeliveryKind;
+  downloadPath: string;
+  status: EditionStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderItem {
+  productId: string;
+  title: string;
+  priceMinor: number;
+  qty: 1;
+}
+
+export interface OrderTimelineEntry {
+  status: OrderStatus;
+  at: string;
+  note?: string;
+  by?: string;
+}
+
+export interface Order {
+  code: string;
+  editionSlug: string;
+  items: OrderItem[];
+  totalEGPMinor: number;
+  currency: "EGP" | "USD";
+  discountCode?: string;
+  discountAmountEGPMinor?: number;
+  paymentMethod?: PaymentMethod;
+  customerName: string;
+  customerContact: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  receiptUrl?: string | null;
+  status: OrderStatus;
+  downloadUrl?: string;
+  downloadCount?: number;
+  lastDownloadedAt?: string;
+  rejectionReason?: string;
+  paidAt?: string;
+  timeline?: OrderTimelineEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicSettings {
+  brandName: string;
+  supportEmail: string;
+  supportHours?: string;
+  whatsappNumber: string;
+  instapayHandle: string;
+  walletNumber: string;
+  bankNote: string;
+  cardProvider: "none" | "paymob" | "stripe";
+  cardEnabled: boolean;
+  currencyMode: string;
+  rateUSDToEGP: string;
+  deliveryTimeNote?: string;
+  refundPolicy: string;
+  licenseLine: string;
+  adminEmails: string[];
+}
+
+export interface Discount {
+  code: string;
+  active: boolean;
+  kind: "fixed" | "percent";
+  valueMinor: number;
+  percent: number;
+  minEGPMinor: number;
+}
+
+export interface AiUsage {
+  date: string;
+  productDrafts: number;
+  assistantChats: number;
+  replySuggestions: number;
+}
+
+export interface ReplyThread {
+  id: string;
+  customerMessage: string;
+  replies: string[];
+  factsUsed: string[];
+  createdAt: string;
+}
+
+export const PRODUCT_TYPES: ProductType[] = [
+  "ebook",
+  "digital",
+  "bundle",
+  "social_pack",
+  "template",
+  "course",
+];
+
+export const PRODUCT_TYPE_META: Record<
+  ProductType,
+  {
+    labelAr: string;
+    labelEn: string;
+    deliveryKind: DeliveryKind;
+    formatLabelAr: string;
+    formatLabelEn: string;
+    isLongForm: boolean;
+  }
+> = {
+  ebook: {
+    labelAr: "كتاب",
+    labelEn: "E-Book",
+    deliveryKind: "file",
+    formatLabelAr: "PDF رقمي",
+    formatLabelEn: "Digital PDF",
+    isLongForm: true,
+  },
+  digital: {
+    labelAr: "منتج رقمي",
+    labelEn: "Digital Product",
+    deliveryKind: "file",
+    formatLabelAr: "حزمة ZIP",
+    formatLabelEn: "ZIP Package",
+    isLongForm: false,
+  },
+  bundle: {
+    labelAr: "حزمة",
+    labelEn: "Bundle",
+    deliveryKind: "bundle",
+    formatLabelAr: "حزمة متكاملة",
+    formatLabelEn: "Full Bundle",
+    isLongForm: false,
+  },
+  social_pack: {
+    labelAr: "حزمة سوشيال",
+    labelEn: "Social Pack",
+    deliveryKind: "file",
+    formatLabelAr: "ملفات جاهزة",
+    formatLabelEn: "Ready Pack",
+    isLongForm: false,
+  },
+  template: {
+    labelAr: "قالب",
+    labelEn: "Template",
+    deliveryKind: "file",
+    formatLabelAr: "قوالب قابلة للتعديل",
+    formatLabelEn: "Editable Templates",
+    isLongForm: false,
+  },
+  course: {
+    labelAr: "كورس",
+    labelEn: "Course",
+    deliveryKind: "course",
+    formatLabelAr: "دروس تفاعلية",
+    formatLabelEn: "Course Access",
+    isLongForm: true,
+  },
+};
+
+export const TARGET_MARKET_LABELS: Record<TargetMarket, { ar: string; en: string }> = {
+  EG: { ar: "مصر", en: "Egypt" },
+  GULF: { ar: "الخليج", en: "Gulf" },
+  WORLD: { ar: "عالمي", en: "Worldwide" },
+};
+
+export const STATUS_LABELS: Record<ProductStatus | EditionStatus, { ar: string; en: string }> = {
+  draft: { ar: "مسودة", en: "Draft" },
+  ready: { ar: "جاهز للنشر", en: "Ready" },
+  published: { ar: "منشور", en: "Published" },
+};
+
+export function isContentChapterItem(item: ProductItem): item is ContentChapterItem {
+  return "body" in item && "title" in item;
+}
+
+export function isPackAssetItem(item: ProductItem): item is PackAssetItem {
+  return "name" in item && "note" in item;
+}
+
+export function isValidSlug(s: string): boolean {
+  return /^[a-z0-9-]{3,80}$/.test(s);
+}
+
+export function toEditionSlug(titleOrEn: string, fallbackId: string): string {
+  const base = titleOrEn
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .slice(0, 56);
+  const suffix = fallbackId
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(-8);
+  const candidate = base.length >= 3 ? `${base}-${suffix || "ed"}` : `midad-${suffix || "edition1"}`;
+  return candidate.replace(/[^a-z0-9-]/g, "").slice(0, 80);
+}
+
+/**
+ * Image sanitizer: strictly permits JPEG/PNG base64 data URLs and safe http(s)/relative paths.
+ * Explicitly rejects SVG data URLs and javascript: URIs.
+ */
+export function isValidImageUrl(url: string | undefined | null): boolean {
+  if (!url || typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (/^data:image\/svg/i.test(trimmed)) return false;
+  if (/^javascript:/i.test(trimmed)) return false;
+  if (/^data:image\/(jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed.length <= 490_000;
+  }
+  if (/^https?:\/\//i.test(trimmed)) return true;
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  return false;
+}
+
+export function countWords(text: string): number {
+  const cleaned = text.trim();
+  if (!cleaned) return 0;
+  return cleaned.split(/\s+/).filter(Boolean).length;
+}
+
+export const ORDER_STATUS_LABELS: Record<OrderStatus, { ar: string; en: string }> = {
+  pending_review: { ar: "قيد المراجعة", en: "Pending Review" },
+  awaiting_transfer: { ar: "بانتظار الإثبات", en: "Awaiting Transfer" },
+  paid: { ar: "مدفوع", en: "Paid" },
+  delivered: { ar: "تم التسليم", en: "Delivered" },
+  rejected: { ar: "مرفوض", en: "Rejected" },
+  refunded: { ar: "مسترد", en: "Refunded" },
+};
+
+export const ORDER_CODE_REGEX = /^MDD-[A-Z0-9]{12}$/;
+
+export function isValidOrderCode(code: string): boolean {
+  return ORDER_CODE_REGEX.test(code);
+}
+
+export function generateOrderCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
+  let out = "MDD-";
+  const buf = new Uint8Array(12);
+  if (typeof globalThis.crypto !== "undefined" && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < 12; i++) buf[i] = Math.floor(Math.random() * 256);
+  }
+  for (let i = 0; i < 12; i++) {
+    out += alphabet[buf[i] % alphabet.length];
+  }
+  return out;
+}
+
+/**
+ * Pure integer minor-unit discount computation (no floats, no Math.round).
+ */
+export function computeDiscountAmountMinor(
+  priceEGPMinor: number,
+  discount: Discount
+): number {
+  if (!Number.isSafeInteger(priceEGPMinor) || priceEGPMinor <= 0) return 0;
+  if (!discount.active) return 0;
+  if (discount.minEGPMinor && priceEGPMinor < discount.minEGPMinor) return 0;
+  let amount = 0;
+  if (discount.kind === "fixed") {
+    amount = Number.isSafeInteger(discount.valueMinor) && discount.valueMinor >= 0
+      ? discount.valueMinor
+      : 0;
+  } else if (discount.kind === "percent") {
+    const pct = Math.max(0, Math.min(100, Math.floor(Number(discount.percent) || 0)));
+    amount = Math.floor((priceEGPMinor * pct) / 100);
+  }
+  if (amount > priceEGPMinor) amount = priceEGPMinor;
+  return amount;
+}
+
+export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
+  brandName: "مداد | MIDAD",
+  supportEmail: "",
+  supportHours: "",
+  whatsappNumber: "",
+  instapayHandle: "",
+  walletNumber: "",
+  bankNote: "",
+  cardProvider: "none",
+  cardEnabled: false,
+  currencyMode: "EGP",
+  rateUSDToEGP: "50.00",
+  deliveryTimeNote: "",
+  refundPolicy: "تُطبّق سياسة الاسترداد المعتمدة في إعدادات المتجر قبل إتمام الشراء.",
+  licenseLine: "ترخيص استخدام رقمي شخصي أو تجاري وفق الفئة المختارة من مداد (MIDAD).",
+  adminEmails: [],
+};

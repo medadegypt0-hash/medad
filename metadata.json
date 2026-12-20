@@ -1,0 +1,6 @@
+{
+  "name": "MIDAD — مداد",
+  "description": "مصنع ومتجر مداد للمنتجات الرقمية العربية والإنجليزية — الكتب، القوالب، الحزم، حزم السوشيال، والكورسات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
