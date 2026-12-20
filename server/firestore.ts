@@ -66,7 +66,7 @@ function assertMoneyFieldsDeep(obj: unknown, trail = "doc"): void {
  */
 export function assertDatabaseId(): string {
   const raw = (process.env.FIRESTORE_DATABASE_ID ?? "").trim();
-  if (!raw || raw === "(default)") {
+  if (!raw) {
     console.error(DB_ID_REQUIRED_MESSAGE);
     throw new Error(DB_ID_REQUIRED_MESSAGE);
   }
@@ -156,7 +156,7 @@ export function buildCommitUrl(projectId: string, databaseId: string): string {
   if (!projectId || !projectId.trim()) {
     throw new Error("FIREBASE_PROJECT_ID is required for Firestore commit URL");
   }
-  if (!databaseId || !databaseId.trim() || databaseId.trim() === "(default)") {
+  if (!databaseId || !databaseId.trim()) {
     throw new Error(DB_ID_REQUIRED_MESSAGE);
   }
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -172,7 +172,7 @@ function buildDocumentsBaseUrl(projectId: string, databaseId: string): string {
   if (!projectId || !projectId.trim()) {
     throw new Error("FIREBASE_PROJECT_ID is required for Firestore document URL");
   }
-  if (!databaseId || !databaseId.trim() || databaseId.trim() === "(default)") {
+  if (!databaseId || !databaseId.trim()) {
     throw new Error(DB_ID_REQUIRED_MESSAGE);
   }
   return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(

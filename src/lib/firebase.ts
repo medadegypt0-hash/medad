@@ -42,7 +42,7 @@ export function initFirebaseClient(cfg: PublicFirebaseConfig): {
   auth: Auth;
 } {
   const dbId = (cfg.firestoreDatabaseId || "").trim();
-  if (!dbId || dbId === "(default)") {
+  if (!dbId) {
     throw new Error(DB_ID_REQUIRED_MESSAGE);
   }
 
