@@ -1,11 +1,61 @@
 import { useState, type ReactNode } from "react";
-import { Shield, LogIn } from "lucide-react";
+import { Shield, LogIn, ExternalLink } from "lucide-react";
 import {
   PREVIEW_ORIGIN_AUTH_ERROR,
   isFirebaseClientConfigured,
   signInWithGoogleOwner,
   type PublicFirebaseConfig,
 } from "../lib/firebase";
+interface AuthBrowserHandoff {
+  href: string;
+  label: string;
+  message: string;
+}
+
+function getAuthBrowserHandoff(lang: "ar" | "en"): AuthBrowserHandoff | null {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return null;
+
+  const ua = navigator.userAgent || "";
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+  const androidWebView = isAndroid &&
+    (/\bwv\b/i.test(ua) || /Version\/[\d.]+.*Chrome\/[\d.]+.*Mobile Safari/i.test(ua));
+  const iosWebView = isIOS &&
+    /(iPhone|iPad|iPod).*AppleWebKit(?!.*Safari)/i.test(ua) &&
+    !/CriOS|FxiOS|EdgiOS/i.test(ua);
+  const knownInAppBrowser =
+    /FBAN|FBAV|Instagram|Line\/|TikTok|Twitter|Snapchat|WhatsApp|Telegram|Pinterest/i.test(ua);
+
+  if (!androidWebView && !iosWebView && !knownInAppBrowser) return null;
+
+  const destination = new URL(window.location.href);
+  destination.hostname = "medad-5xq1.onrender.com";
+  destination.protocol = "https:";
+  destination.port = "";
+  const pageUrl = destination.toString();
+
+  if (isAndroid) {
+    const intentPath = `${destination.host}${destination.pathname}${destination.search}${destination.hash}`;
+    return {
+      href: `intent://${intentPath}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(pageUrl)};end`,
+      label: lang === "ar" ? "فتح في Chrome" : "Open in Chrome",
+      message: lang === "ar"
+        ? "تسجيل الدخول بحساب Google لا يعمل داخل المتصفح المضمّن في التطبيقات. افتح مداد في Chrome للمتابعة."
+        : "Google sign-in is not supported inside an app's embedded browser. Open MIDAD in Chrome to continue.",
+    };
+  }
+
+  return {
+    href: pageUrl,
+    label: lang === "ar"
+      ? isIOS ? "فتح في Safari" : "فتح في المتصفح"
+      : isIOS ? "Open in Safari" : "Open in browser",
+    message: lang === "ar"
+      ? "تسجيل الدخول بحساب Google لا يعمل داخل المتصفح المضمّن في التطبيقات. افتح مداد في المتصفح الخارجي للمتابعة."
+      : "Google sign-in is not supported inside an app's embedded browser. Open MIDAD in your browser to continue.",
+  };
+}
 
 interface AuthGateProps {
   lang: "ar" | "en";
@@ -30,6 +80,7 @@ export function AuthGate({
 }: AuthGateProps) {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const browserHandoff = getAuthBrowserHandoff(lang);
 
   const handleSignIn = async () => {
     setAuthError(null);
@@ -87,6 +138,21 @@ export function AuthGate({
               : "Sign in with your verified owner Google account to access the product studio."}
         </p>
 
+        {browserHandoff && (
+          <div className="mt-5 rounded-[10px] border border-[rgba(212,175,55,0.3)] bg-[#131A28] px-4 py-4 text-[13px] text-[#E8C766]">
+            <p>{browserHandoff.message}</p>
+            <a
+              href={browserHandoff.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="midad-gold-btn mt-4 inline-flex items-center gap-2 px-5 py-2.5 font-ui text-[12px] font-semibold"
+            >
+              <ExternalLink className="h-4 w-4" />
+              {browserHandoff.label}
+            </a>
+          </div>
+        )}
+
         {authError && (
           <div className="mt-5 rounded-[10px] border border-[rgba(212,175,55,0.3)] bg-[#131A28] px-4 py-3 text-[13px] text-[#E8C766]">
             {authError}
@@ -94,23 +160,25 @@ export function AuthGate({
         )}
 
         <div className="mt-6 flex flex-col items-center gap-3">
-          <button
-            type="button"
-            onClick={handleSignIn}
-            disabled={signingIn}
-            className="midad-gold-btn inline-flex cursor-pointer items-center gap-2 px-6 py-2.5 font-ui text-[12px] font-semibold"
-          >
-            <LogIn className="h-4 w-4" />
-            <span>
-              {signingIn
-                ? lang === "ar"
-                  ? "جارٍ تسجيل الدخول…"
-                  : "Signing in…"
-                : lang === "ar"
-                  ? "الدخول بحساب Google"
-                  : "Sign in with Google"}
-            </span>
-          </button>
+          {!browserHandoff && (
+            <button
+              type="button"
+              onClick={handleSignIn}
+              disabled={signingIn}
+              className="midad-gold-btn inline-flex cursor-pointer items-center gap-2 px-6 py-2.5 font-ui text-[12px] font-semibold"
+            >
+              <LogIn className="h-4 w-4" />
+              <span>
+                {signingIn
+                  ? lang === "ar"
+                    ? "جارٍ تسجيل الدخول…"
+                    : "Signing in…"
+                  : lang === "ar"
+                    ? "الدخول بحساب Google"
+                    : "Sign in with Google"}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
