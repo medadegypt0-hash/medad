@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, Info } from "lucide-react";
+import { CheckCircle2, Info, Save } from "lucide-react";
 import type { PublicSettings } from "../../shared/types";
 import { savePublicSettings } from "../../lib/clientFirestore";
 import type { PublicFirebaseConfig } from "../../lib/firebase";
