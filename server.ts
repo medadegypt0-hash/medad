@@ -1011,6 +1011,30 @@ app.post("/api/ingest/product", async (req: Request, res: Response) => {
       })
       .filter((item) => item.title && item.body)
       .slice(0, 30);
+    const coverImageUrl = String(body.coverImageUrl || "").trim();
+    if (!coverImageUrl) {
+      res.status(400).json({ error: "coverImageUrl is required: a listing needs a cover" });
+      return;
+    }
+    assertValidImageOrThrow(coverImageUrl, "coverImageUrl");
+    const previewImages = Array.isArray(body.previewImages)
+      ? body.previewImages.map(String).slice(0, 3)
+      : [];
+    if (previewImages.length !== 3) {
+      res.status(400).json({ error: "exactly 3 previewImages are required" });
+      return;
+    }
+    previewImages.forEach((image, index) => assertValidImageOrThrow(image, `previewImages[${index}]`));
+
+    const priceEGPMinor = parsePriceToMinor(String(body.priceEGPString || ""));
+    const priceUSDMinor = parsePriceToMinor(String(body.priceUSDString || ""));
+    assertMoney(priceEGPMinor, "priceEGPMinor");
+    assertMoney(priceUSDMinor, "priceUSDMinor");
+    if (priceEGPMinor <= 0) {
+      res.status(400).json({ error: "priceEGPString must be greater than zero" });
+      return;
+    }
+
     const now = new Date().toISOString();
     const id = `prd_${crypto.randomBytes(6).toString("hex")}`;
     const product: Product = {
@@ -1026,16 +1050,23 @@ app.post("/api/ingest/product", async (req: Request, res: Response) => {
       items,
       features: Array.isArray(body.keywords) ? body.keywords.map(String).slice(0, 8) : [],
       assets: [],
-      designConfig: { theme: "navy-gold" },
-      status: "draft",
-      priceEGPMinor: 0,
-      priceUSDMinor: 0,
+      designConfig: { theme: "navy-gold", coverImageUrl, previewImages },
+      status: "ready",
+      priceEGPMinor,
+      priceUSDMinor,
       deliveryKind: PRODUCT_TYPE_META["ebook"].deliveryKind,
       createdAt: now,
       updatedAt: now,
     };
     await setDoc("products", id, product as unknown as Record<string, unknown>);
-    res.status(201).json({ ok: true, productId: id, title, chapters: items.length });
+    res.status(201).json({
+      ok: true,
+      productId: id,
+      title,
+      chapters: items.length,
+      images: 1 + previewImages.length,
+      price: { egp: priceEGPMinor / 100, usd: priceUSDMinor / 100 },
+    });
   } catch (err) {
     handleServerError(res, err);
   }
