@@ -45,7 +45,14 @@ export function CheckoutPage({
   const [contactErr, setContactErr] = useState<string | null>(null);
 
   // Panel 2: Payment method & receipt
-  const [method, setMethod] = useState<PaymentMethod>("instapay");
+  // Only methods the owner has actually published are offered; nothing is advertised blind.
+  const hasInstapay = Boolean(settings.instapayHandle?.trim());
+  const hasWallet = Boolean(settings.walletNumber?.trim());
+  const hasCard = settings.cardEnabled === true;
+  const anyMethodAvailable = hasInstapay || hasWallet || hasCard;
+  const [method, setMethod] = useState<PaymentMethod>(
+    hasInstapay ? "instapay" : hasWallet ? "wallet" : "instapay"
+  );
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const [receiptBytes, setReceiptBytes] = useState<number>(0);
   const [receiptErr, setReceiptErr] = useState<string | null>(null);
@@ -154,6 +161,10 @@ export function CheckoutPage({
 
   const handleSubmit = async () => {
     if (!edition) return;
+    if (!anyMethodAvailable) {
+      setSubmitError("الدفع غير مُفعّل على هذا المتجر حالياً. تواصل معنا لإتمام الطلب.");
+      return;
+    }
     setSubmitError(null);
     const okName = validateName(name);
     const okContact = validateContact(contact);
@@ -291,12 +302,21 @@ export function CheckoutPage({
             <h2 className="font-display text-[20px] font-bold text-[#F2EDE3]">
               2. الدفع
             </h2>
-            <p className="text-[12px] text-[#8A93A5]">
-              التحويل عبر إنستاباي أو فودافون كاش يخضع للمراجعة اليدوية بعد رفع الإيصال.
-            </p>
+            {anyMethodAvailable && (
+              <p className="text-[12px] text-[#8A93A5]">
+                التحويل عبر إنستاباي أو فودافون كاش يخضع للمراجعة اليدوية بعد رفع الإيصال.
+              </p>
+            )}
+
+            {!anyMethodAvailable && (
+              <div className="rounded-[10px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 py-3 text-[13px] text-[#E8C766]">
+                الدفع غير مُفعّل على هذا المتجر حالياً. تواصل معنا لإتمام الطلب.
+              </div>
+            )}
 
             {/* InstaPay */}
-            <label
+            {hasInstapay && (
+              <label
               className={`block cursor-pointer rounded-[12px] border p-4 transition-colors ${
                 method === "instapay"
                   ? "border-[#D4AF37] bg-[#131A28]"
@@ -319,7 +339,7 @@ export function CheckoutPage({
                 <div className="mt-3 space-y-3 border-t border-[rgba(255,255,255,0.06)] pt-3">
                   <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[#070A12] px-3 py-2 text-[13px]">
                     <span className="text-[#D4AF37] tabular-nums">
-                      {settings.instapayHandle || "يتم إضافة حساب إنستاباي في الإعدادات"}
+                      {settings.instapayHandle}
                     </span>
                     {settings.instapayHandle && (
                       <button
@@ -338,9 +358,11 @@ export function CheckoutPage({
                   </div>
                 </div>
               )}
-            </label>
+              </label>
+            )}
 
             {/* Vodafone Cash */}
+            {hasWallet && (
             <label
               className={`block cursor-pointer rounded-[12px] border p-4 transition-colors ${
                 method === "wallet"
@@ -364,7 +386,7 @@ export function CheckoutPage({
                 <div className="mt-3 space-y-3 border-t border-[rgba(255,255,255,0.06)] pt-3">
                   <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[#070A12] px-3 py-2 text-[13px]">
                     <span className="text-[#D4AF37] tabular-nums">
-                      {settings.walletNumber || "يتم إضافة رقم المحفظة في الإعدادات"}
+                      {settings.walletNumber}
                     </span>
                     {settings.walletNumber && (
                       <button
@@ -384,6 +406,7 @@ export function CheckoutPage({
                 </div>
               )}
             </label>
+            )}
 
             {/* Card: STRICTLY hidden from DOM until settings.cardEnabled === true */}
             {settings.cardEnabled === true && (
@@ -410,7 +433,7 @@ export function CheckoutPage({
             )}
 
             {/* Receipt upload (JPEG/PNG <= 350KB; SVG rejected) */}
-            {(method === "instapay" || method === "wallet") && (
+            {anyMethodAvailable && (method === "instapay" || method === "wallet") && (
               <div className="pt-2">
                 <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-[rgba(212,175,55,0.3)] bg-[#070A12]/60 p-4 text-center text-[12px] text-[#C9C3B6] hover:border-[#D4AF37]">
                   <Upload className="h-4 w-4 text-[#D4AF37]" />
@@ -508,11 +531,15 @@ export function CheckoutPage({
 
             <button
               type="button"
-              disabled={submitting}
+              disabled={submitting || !anyMethodAvailable}
               onClick={handleSubmit}
-              className="midad-gold-btn w-full cursor-pointer py-3.5 font-ui text-[13px] font-semibold"
+              className="midad-gold-btn w-full cursor-pointer py-3.5 font-ui text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {submitting ? "جارٍ إرسال الطلب…" : "تأكيد وإرسال الطلب"}
+              {submitting
+                ? "جارٍ إرسال الطلب…"
+                : anyMethodAvailable
+                  ? "تأكيد وإرسال الطلب"
+                  : "الدفع غير متاح حالياً"}
             </button>
           </div>
         </aside>
