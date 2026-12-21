@@ -16,6 +16,32 @@ import {
 export const ORDER_MISMATCH_MESSAGE =
   "لم نتمكن من إتمام الطلب: بيانات الطلب غير متطابقة. أعد المحاولة أو راسلنا.";
 
+export const SETTINGS_SAVE_ERROR =
+  "تعذر حفظ الإعدادات: تأكد من تسجيل الدخول بحساب المالك (Google) ثم حاول مرة أخرى.";
+
+/**
+ * Writes settings/public from the owner's signed-in session (rules allow isOwner only).
+ * Used by the studio settings screen so the owner never has to touch the console.
+ */
+export async function savePublicSettings(
+  cfg: PublicFirebaseConfig | null,
+  patch: Record<string, string>
+): Promise<void> {
+  if (!isFirebaseClientConfigured(cfg) || !cfg) {
+    throw new Error(SETTINGS_SAVE_ERROR);
+  }
+  try {
+    const { db } = initFirebaseClient(cfg);
+    await setDoc(
+      doc(db, "settings", "public"),
+      { ...patch, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
+  } catch {
+    throw new Error(SETTINGS_SAVE_ERROR);
+  }
+}
+
 /**
  * Reads editions/{slug} directly from the named Firestore database (never "(default)").
  * Returns null for missing or draft slugs so the UI shows a real 404 state.
