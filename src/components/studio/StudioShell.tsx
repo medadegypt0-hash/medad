@@ -22,7 +22,6 @@ export function StudioShell({
     { path: "/app/today", ar: "اليوم", en: "Today" },
     { path: "/app/orders", ar: "الطلبات", en: "Orders" },
     { path: "/app/products", ar: "المنتجات", en: "Products" },
-    { path: "/app/make/new", ar: "مصنع منتج جديد", en: "New Product" },
     { path: "/app/copilot", ar: "مساعد الردود", en: "Reply Copilot" },
   ];
 
@@ -67,14 +66,15 @@ export function StudioShell({
             {ownerEmail && (
               <span className="hidden text-[#8A93A5] sm:inline">{ownerEmail}</span>
             )}
-            <button
-              type="button"
-              onClick={() => onNavigate("/app/make/new")}
+            <a
+              href="https://amun-1.onrender.com/app/studio-v2"
+              target="_blank"
+              rel="noreferrer"
               className="midad-gold-btn hidden sm:inline-flex cursor-pointer items-center gap-1.5 px-4 py-1.5 font-ui text-[11px] font-semibold whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>{lang === "ar" ? "منتج جديد" : "New"}</span>
-            </button>
+              <span>{lang === "ar" ? "اصنع في آمون" : "Make in AMUN"}</span>
+            </a>
             <button
               type="button"
               onClick={() => onNavigate("/")}
