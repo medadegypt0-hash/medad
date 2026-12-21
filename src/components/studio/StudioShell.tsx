@@ -23,6 +23,7 @@ export function StudioShell({
     { path: "/app/orders", ar: "الطلبات", en: "Orders" },
     { path: "/app/products", ar: "المنتجات", en: "Products" },
     { path: "/app/copilot", ar: "مساعد الردود", en: "Reply Copilot" },
+    { path: "/app/settings", ar: "الإعدادات", en: "Settings" },
   ];
 
   const isActive = (p: string) => {
