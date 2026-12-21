@@ -4,7 +4,7 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function mail() { return signedIn() ? request.auth.token.email.lower() : ''; }
     function verified() { return signedIn() && request.auth.token.email_verified == true; }
-    function isOwner() { return verified() && mail() in ['OWNER_EMAIL_HERE']; }
+    function isOwner() { return verified() && mail() in ['medadegypt0@gmail.com']; }
     function validSlug(s) { return s is string && s.matches('^[a-z0-9-]{3,80}$'); }
     function isMoney(v) { return v is int && v >= 0; }
 
