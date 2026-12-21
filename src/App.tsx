@@ -38,6 +38,7 @@ import { MakeProductView } from "./components/studio/MakeProductView";
 import { PreparePublishView } from "./components/studio/PreparePublishView";
 import { OrdersQueueView } from "./components/studio/OrdersQueueView";
 import { CopilotView } from "./components/studio/CopilotView";
+import { SettingsView } from "./components/studio/SettingsView";
 
 export default function App() {
   const [lang, setLang] = useState<"ar" | "en">("ar");
@@ -260,6 +261,13 @@ export default function App() {
                 products={products}
                 onRetry={loadStudioData}
                 onNavigate={navigate}
+              />
+            ) : path === "/app/settings" ? (
+              <SettingsView
+                lang={lang}
+                firebaseConfig={firebaseCfg}
+                settings={settings}
+                onSaved={(next) => setSettings(next)}
               />
             ) : makeMatch ? (
               <MakeProductView
