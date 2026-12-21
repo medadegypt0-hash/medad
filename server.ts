@@ -975,6 +975,38 @@ app.post("/api/studio/products", requireOwner, async (req: Request, res: Respons
 });
 
 // AMUN studio -> MIDAD intake. Machine to machine, shared secret only.
+// AMUN studio -> MIDAD cleanup. Same shared secret as intake.
+app.delete("/api/ingest/product/:id", async (req: Request, res: Response) => {
+  const expected = String(process.env.AMUN_PUBLISH_KEY || "").trim();
+  if (!expected) {
+    res.status(503).json({ error: "AMUN_PUBLISH_KEY is not configured on this service" });
+    return;
+  }
+  const provided = String(req.header("x-amun-key") || "").trim();
+  const aBuf = Buffer.from(provided);
+  const bBuf = Buffer.from(expected);
+  if (!(aBuf.length === bBuf.length && crypto.timingSafeEqual(aBuf, bBuf))) {
+    res.status(401).json({ error: "invalid publish key" });
+    return;
+  }
+  const id = String(req.params.id || "").trim();
+  if (!/^prd_[a-f0-9]{6,32}$/.test(id)) {
+    res.status(400).json({ error: "invalid product id" });
+    return;
+  }
+  try {
+    const existing = await getDoc<Product>("products", id);
+    if (!existing) {
+      res.status(404).json({ error: "Product not found" });
+      return;
+    }
+    await deleteDoc("products", id);
+    res.json({ ok: true, deleted: id, title: existing.title });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
 app.post("/api/ingest/product", async (req: Request, res: Response) => {
   const expected = String(process.env.AMUN_PUBLISH_KEY || "").trim();
   if (!expected) {
