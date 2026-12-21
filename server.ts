@@ -974,6 +974,73 @@ app.post("/api/studio/products", requireOwner, async (req: Request, res: Respons
   }
 });
 
+// AMUN studio -> MIDAD intake. Machine to machine, shared secret only.
+app.post("/api/ingest/product", async (req: Request, res: Response) => {
+  const expected = String(process.env.AMUN_PUBLISH_KEY || "").trim();
+  if (!expected) {
+    res.status(503).json({ error: "AMUN_PUBLISH_KEY is not configured on this service" });
+    return;
+  }
+  const provided = String(req.header("x-amun-key") || "").trim();
+  const aBuf = Buffer.from(provided);
+  const bBuf = Buffer.from(expected);
+  const keyOk = aBuf.length === bBuf.length && crypto.timingSafeEqual(aBuf, bBuf);
+  if (!keyOk) {
+    res.status(401).json({ error: "invalid publish key" });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const body = req.body as Record<string, unknown>;
+    const title = String(body.title || "").trim().slice(0, 180);
+    if (!title) {
+      res.status(400).json({ error: "Title is required" });
+      return;
+    }
+    const rawSections = Array.isArray(body.sections) ? (body.sections as Array<Record<string, unknown>>) : [];
+    const items = rawSections
+      .map((section) => {
+        const heading = String(section?.heading || "").trim().slice(0, 200);
+        const text = String(section?.body || "").trim().slice(0, 12000);
+        const stop = text.search(/[.!؟]/);
+        const keyTakeaway = stop > 12 ? text.slice(0, stop + 1).slice(0, 220) : "";
+        return { title: heading, body: text, keyTakeaway };
+      })
+      .filter((item) => item.title && item.body)
+      .slice(0, 30);
+    const now = new Date().toISOString();
+    const id = `prd_${crypto.randomBytes(6).toString("hex")}`;
+    const product: Product = {
+      id,
+      type: "ebook",
+      title,
+      titleEn: String(body.titleEn || "").trim().slice(0, 180),
+      subtitle: String(body.subtitle || "").trim().slice(0, 240),
+      description: String(body.description || "").trim().slice(0, 2000),
+      descriptionEn: "",
+      language: "ar",
+      targetMarket: "EG",
+      items,
+      features: Array.isArray(body.keywords) ? body.keywords.map(String).slice(0, 8) : [],
+      assets: [],
+      designConfig: { theme: "navy-gold" },
+      status: "draft",
+      priceEGPMinor: 0,
+      priceUSDMinor: 0,
+      deliveryKind: PRODUCT_TYPE_META["ebook"].deliveryKind,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await setDoc("products", id, product as unknown as Record<string, unknown>);
+    res.status(201).json({ ok: true, productId: id, title, chapters: items.length });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
 app.patch("/api/studio/products/:id", requireOwner, async (req: Request, res: Response) => {
   if (getCredentialsStatus() === "missing") {
     res.status(503).json({ error: "server credentials missing" });
