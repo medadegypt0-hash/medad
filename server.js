@@ -1,6 +1,6 @@
 // server.ts
 import "dotenv/config";
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs3 from "node:fs";
 import path3 from "node:path";
 import express from "express";
@@ -1577,7 +1577,7 @@ function assertMoneyFieldsDeep(obj, trail = "doc") {
 }
 function assertDatabaseId() {
   const raw = (process.env.FIRESTORE_DATABASE_ID ?? "").trim();
-  if (!raw || raw === "(default)") {
+  if (!raw) {
     console.error(DB_ID_REQUIRED_MESSAGE);
     throw new Error(DB_ID_REQUIRED_MESSAGE);
   }
@@ -1644,7 +1644,7 @@ function buildCommitUrl(projectId, databaseId) {
   if (!projectId || !projectId.trim()) {
     throw new Error("FIREBASE_PROJECT_ID is required for Firestore commit URL");
   }
-  if (!databaseId || !databaseId.trim() || databaseId.trim() === "(default)") {
+  if (!databaseId || !databaseId.trim()) {
     throw new Error(DB_ID_REQUIRED_MESSAGE);
   }
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -1659,7 +1659,7 @@ function buildDocumentsBaseUrl(projectId, databaseId) {
   if (!projectId || !projectId.trim()) {
     throw new Error("FIREBASE_PROJECT_ID is required for Firestore document URL");
   }
-  if (!databaseId || !databaseId.trim() || databaseId.trim() === "(default)") {
+  if (!databaseId || !databaseId.trim()) {
     throw new Error(DB_ID_REQUIRED_MESSAGE);
   }
   return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
@@ -1969,6 +1969,662 @@ Fix all errors and return strictly valid JSON matching the schema with ${input.i
   throw new Error(
     `\u0641\u0634\u0644 \u0627\u0644\u062A\u062D\u0642\u0642 \u0645\u0646 \u0628\u0646\u064A\u0629 \u0627\u0644\u0645\u0646\u062A\u062C \u0627\u0644\u0645\u064F\u0648\u0644\u0651\u062F \u0628\u0639\u062F \u0645\u062D\u0627\u0648\u0644\u062A\u064A\u0646 (${lastError}). \u062A\u0645 \u0627\u0644\u0627\u062D\u062A\u0641\u0627\u0638 \u0628\u0627\u0644\u0645\u0646\u062A\u062C \u0643\u0645\u0633\u0648\u062F\u0629.`
   );
+}
+
+// server/engine.ts
+import crypto2 from "node:crypto";
+var DECISIONS = "engine_decisions";
+var SIGNALS = "engine_signals";
+var QUEUE = "social_queue";
+var STATE = "engine_state";
+var STATE_ID = "current";
+var SEED_SIGNALS = [
+  {
+    source: "seed",
+    sourceUrl: "internal://seed-catalogue",
+    topic: "\u062F\u0644\u064A\u0644 \u0627\u0644\u0639\u0646\u0627\u064A\u0629 \u0628\u0627\u0644\u0628\u0634\u0631\u0629 \u0644\u0644\u0628\u0634\u0631\u0629 \u0627\u0644\u062F\u0647\u0646\u064A\u0629 \u0641\u064A \u0627\u0644\u0635\u064A\u0641 \u0627\u0644\u0645\u0635\u0631\u064A",
+    productType: "ebook",
+    market: "EG",
+    score: 62,
+    evidence: "Seed list. Beauty is the largest repeat-purchase category in his women's stores; no digital product covers oily-skin care yet."
+  },
+  {
+    source: "seed",
+    sourceUrl: "internal://seed-catalogue",
+    topic: "\u0628\u0627\u0643\u062F\u062C \u0642\u0648\u0627\u0644\u0628 \u0625\u0646\u0633\u062A\u062C\u0631\u0627\u0645 \u0644\u0645\u062A\u0627\u062C\u0631 \u0627\u0644\u0639\u0628\u0627\u064A\u0627\u062A \u0627\u0644\u0645\u0635\u0631\u064A\u0629",
+    productType: "social_pack",
+    market: "EG",
+    score: 58,
+    evidence: "Seed list. Abaya sellers need post templates; Durar and Ward both sell abayas and neither ships a template pack."
+  },
+  {
+    source: "seed",
+    sourceUrl: "internal://seed-catalogue",
+    topic: "\u0642\u0627\u0644\u0628 \u062E\u0637\u0629 \u062A\u0633\u0639\u064A\u0631 \u0644\u0644\u0645\u0646\u062A\u062C\u0627\u062A \u0627\u0644\u0631\u0642\u0645\u064A\u0629 \u0628\u0627\u0644\u0633\u0648\u0642 \u0627\u0644\u062E\u0644\u064A\u062C\u064A",
+    productType: "template",
+    market: "GULF",
+    score: 54,
+    evidence: "Seed list. Gulf buyers pay in USD; a pricing template is the cheapest product to ship and needs no local licence."
+  },
+  {
+    source: "seed",
+    sourceUrl: "internal://seed-catalogue",
+    topic: "\u062F\u0644\u064A\u0644 \u062A\u062C\u0647\u064A\u0632 \u0637\u0644\u0628\u0627\u062A \u0631\u0645\u0636\u0627\u0646 \u0644\u0644\u0645\u062A\u0627\u062C\u0631 \u0627\u0644\u0635\u063A\u064A\u0631\u0629",
+    productType: "ebook",
+    market: "EG",
+    score: 51,
+    evidence: "Seed list. Ramadan stock planning is his own live problem (pre-Ramadan sourcing), so the material already exists in his notes."
+  }
+];
+function nowIso() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+function todayKey() {
+  const cairo = new Date(Date.now() + 2 * 60 * 60 * 1e3);
+  return cairo.toISOString().slice(0, 10);
+}
+function intervalMinutes() {
+  const raw = Number(process.env.ENGINE_INTERVAL_MINUTES ?? 60);
+  if (!Number.isFinite(raw)) return 60;
+  return Math.min(Math.max(Math.round(raw), 5), 1440);
+}
+function maxDraftsPerDay() {
+  const raw = Number(process.env.ENGINE_MAX_DRAFTS_PER_DAY ?? 1);
+  if (!Number.isFinite(raw)) return 1;
+  return Math.min(Math.max(Math.round(raw), 0), 10);
+}
+function engineKeyOk(req) {
+  const expected = String(process.env.ENGINE_KEY ?? "").trim();
+  if (!expected) return false;
+  const provided = String(req.header("x-engine-key") ?? "").trim();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto2.timingSafeEqual(a, b);
+}
+function requireOwnerOrEngineKey(req, res, next) {
+  if (engineKeyOk(req)) {
+    next();
+    return;
+  }
+  void requireOwner(req, res, next);
+}
+function sendError(res, err) {
+  const message = err instanceof Error ? err.message : "Unexpected engine error";
+  console.error("[engine] error:", message);
+  res.status(502).json({ error: message });
+}
+function asRecord(value) {
+  return value && typeof value === "object" ? value : {};
+}
+function shorten(text, max) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}\u2026`;
+}
+async function readOwnOrderSignals() {
+  const orders = await listCollection("orders", 100);
+  const counts = /* @__PURE__ */ new Map();
+  for (const order of orders) {
+    if (!order.editionSlug) continue;
+    if (order.status === "rejected" || order.status === "refunded") continue;
+    counts.set(order.editionSlug, (counts.get(order.editionSlug) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([slug, count], index) => ({
+    id: `sig_orders_${slug}`,
+    at: nowIso(),
+    source: "midad-orders",
+    sourceUrl: "internal://midad-orders",
+    topic: slug,
+    productType: "ebook",
+    market: "EG",
+    score: 70 - index,
+    evidence: `${count} order(s) for edition ${slug}`
+  }));
+}
+async function readTootRadarSignals() {
+  const base = String(process.env.TOOT_RADAR_URL ?? "https://app.tootegypt.com").replace(/\/+$/, "");
+  const key = String(process.env.TOOT_RADAR_KEY ?? "").trim();
+  if (!key) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8e3);
+  try {
+    const res = await fetch(`${base}/api/research/early-signals`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ limit: 5, market: "EG" }),
+      signal: controller.signal
+    });
+    if (!res.ok) return [];
+    const body = asRecord(await res.json());
+    const rows = Array.isArray(body.signals) ? body.signals : [];
+    return rows.slice(0, 5).map((row, index) => ({
+      id: `sig_toot_${String(row.id ?? index)}`,
+      at: nowIso(),
+      source: "toot-radar",
+      sourceUrl: `${base}/scanner`,
+      topic: String(row.topic ?? row.title ?? "").slice(0, 180),
+      productType: "ebook",
+      market: "EG",
+      score: Number(row.score ?? 60) || 60,
+      evidence: String(row.evidence ?? row.reason ?? "Tut Radar early signal").slice(0, 400)
+    }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function ensureSignals() {
+  const existing = await listCollection(SIGNALS, 100);
+  if (existing.length > 0) return existing;
+  const written = [];
+  for (const [index, seed] of SEED_SIGNALS.entries()) {
+    const signal = {
+      ...seed,
+      id: `sig_seed_${index + 1}`,
+      at: nowIso()
+    };
+    await setDoc(SIGNALS, signal.id, signal);
+    written.push(signal);
+  }
+  return written;
+}
+async function pickSignal() {
+  const steps = [];
+  const radar = await readTootRadarSignals();
+  if (radar.length > 0) {
+    steps.push({
+      step: "demand",
+      status: "ok",
+      detail: `Tut Radar returned ${radar.length} signal(s).`
+    });
+    for (const signal of radar) {
+      await setDoc(SIGNALS, signal.id, signal);
+    }
+  } else {
+    steps.push({
+      step: "demand",
+      status: "skipped",
+      detail: "Tut Radar's research API needs a signed-in workspace (401 UNAUTHENTICATED), so it was not read."
+    });
+  }
+  const own = await readOwnOrderSignals();
+  if (own.length > 0) {
+    steps.push({ step: "demand-orders", status: "ok", detail: `${own.length} edition(s) have real orders.` });
+  } else {
+    steps.push({ step: "demand-orders", status: "skipped", detail: "No paid orders in MIDAD yet." });
+  }
+  const stored = await ensureSignals();
+  const pool = [...radar, ...own, ...stored].filter((signal) => signal.topic);
+  if (pool.length === 0) {
+    steps.push({ step: "demand-pick", status: "failed", detail: "No usable demand signal." });
+    return { signal: null, steps };
+  }
+  const decisions = await listCollection(DECISIONS, 100);
+  const used = new Set(decisions.map((d) => d.signalId).filter(Boolean));
+  const fresh = pool.filter((signal) => !used.has(signal.id));
+  const chosen = (fresh.length > 0 ? fresh : pool).sort((a, b) => (b.score ?? 0) - (a.score ?? 0))[0];
+  steps.push({
+    step: "demand-pick",
+    status: "ok",
+    detail: `${chosen.source} \xB7 ${chosen.topic}`
+  });
+  return { signal: chosen, steps };
+}
+async function generateViaAmun(signal) {
+  const base = String(process.env.AMUN_FACTORY_URL ?? "https://amun-1.onrender.com").trim().replace(/\/+$/, "");
+  const key = String(process.env.AMUN_FACTORY_KEY ?? process.env.AMUN_PUBLISH_KEY ?? "").trim();
+  if (!base || !key) {
+    return {
+      ok: false,
+      reason: "No AMUN factory key on this server (AMUN_PUBLISH_KEY / AMUN_FACTORY_KEY), so generation stays a click in AMUN."
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 24e4);
+  try {
+    const res = await fetch(`${base}/api/factory/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-factory-key": key },
+      body: JSON.stringify({
+        topic: signal.topic,
+        productType: signal.productType,
+        market: signal.market,
+        language: signal.market === "EG" ? "ar" : "en",
+        sections: 6,
+        evidence: [
+          {
+            source: signal.source,
+            url: signal.sourceUrl,
+            value: signal.evidence,
+            date: signal.at.slice(0, 10)
+          }
+        ],
+        keywords: signal.topic.split(/\s+/).filter((word) => word.length > 3).slice(0, 6)
+      }),
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      const failed = asRecord(await res.json().catch(() => ({})));
+      const why = String(failed.blockedReason ?? failed.error ?? "").trim();
+      return {
+        ok: false,
+        reason: `AMUN factory refused the run (${res.status})${why ? `: ${why}` : "."}`
+      };
+    }
+    const body = asRecord(await res.json());
+    if (body.ok === false) {
+      return {
+        ok: false,
+        reason: `AMUN factory did not run: ${String(body.blockedReason ?? body.message ?? body.code ?? "unknown")}`
+      };
+    }
+    const product = asRecord(body.product);
+    const title = String(product.title ?? "").trim();
+    const items = Array.isArray(product.items) ? product.items : [];
+    if (!title || items.length === 0) {
+      return { ok: false, reason: "AMUN factory answered without a usable product." };
+    }
+    return {
+      ok: true,
+      product: {
+        title: title.slice(0, 180),
+        titleEn: String(product.titleEn ?? "").slice(0, 180),
+        subtitle: String(product.subtitle ?? "").slice(0, 240),
+        description: String(product.description ?? "").slice(0, 2e3),
+        items: items.slice(0, 30).map((item) => ({
+          title: String(item.title ?? "").slice(0, 200),
+          body: String(item.body ?? "").slice(0, 12e3),
+          keyTakeaway: String(item.keyTakeaway ?? "").slice(0, 220)
+        })),
+        features: Array.isArray(product.features) ? product.features.map(String).slice(0, 8) : [],
+        priceEGPMinor: Math.max(0, Math.round(Number(product.priceEGPMinor ?? 0))),
+        priceUSDMinor: Math.max(0, Math.round(Number(product.priceUSDMinor ?? 0))),
+        productType: signal.productType
+      }
+    };
+  } catch (err) {
+    return { ok: false, reason: `AMUN factory unreachable: ${err.message}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function newestAmunProduct() {
+  const products = await listCollection("products", 100);
+  const withContent = products.filter(
+    (product) => Array.isArray(product.items) && product.items.length > 0
+  );
+  if (withContent.length === 0) return null;
+  return withContent.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""))[0];
+}
+function buildBriefDraft(signal, decisionId) {
+  const now = nowIso();
+  return {
+    id: `prd_${crypto2.randomBytes(6).toString("hex")}`,
+    type: signal.productType,
+    title: shorten(signal.topic, 180),
+    titleEn: "",
+    subtitle: "\u0645\u0633\u0648\u062F\u0629 \u0645\u062D\u0631\u0651\u0643: \u0628\u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u0644\u062A\u0648\u0644\u064A\u062F \u0641\u064A \u0622\u0645\u0648\u0646",
+    description: `\u0645\u062D\u0631\u0651\u0643 \u0645\u062F\u0627\u062F \u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u0645\u0648\u0636\u0648\u0639 \u062F\u0647 \u0645\u0646 \u0625\u0634\u0627\u0631\u0629 \u0637\u0644\u0628 (${signal.source}). \u0627\u0644\u0645\u062D\u062A\u0648\u0649 \u0628\u064A\u062A\u0648\u0644\u0651\u062F \u0641\u064A \u0622\u0645\u0648\u0646 \u0627\u0633\u062A\u0648\u062F\u064A\u0648\u060C \u0648\u0627\u0644\u0645\u0633\u0648\u062F\u0629 \u062F\u064A \u0648\u0627\u0642\u0641\u0629 \u0644\u062D\u062F \u0645\u0627 \u064A\u062A\u0648\u0644\u0651\u062F.`,
+    descriptionEn: "",
+    language: "ar",
+    targetMarket: signal.market,
+    items: [],
+    features: [],
+    assets: [],
+    designConfig: { theme: "navy-gold" },
+    status: "draft",
+    priceEGPMinor: 0,
+    priceUSDMinor: 0,
+    deliveryKind: PRODUCT_TYPE_META[signal.productType].deliveryKind,
+    createdAt: now,
+    updatedAt: now,
+    ...{
+      engineSource: "engine",
+      engineDecisionId: decisionId,
+      engineGeneration: "pending_amun",
+      engineSignalId: signal.id,
+      engineSignalEvidence: signal.evidence
+    }
+  };
+}
+function composePost(product) {
+  const lines = [];
+  lines.push(product.title);
+  const subtitle = (product.subtitle ?? "").trim();
+  if (subtitle) lines.push(subtitle);
+  const description = (product.description ?? "").trim();
+  if (description) lines.push(shorten(description, 220));
+  if (product.priceEGPMinor > 0) {
+    lines.push(`\u0627\u0644\u0633\u0639\u0631: ${Math.round(product.priceEGPMinor / 100)} \u062C\u0646\u064A\u0647 \u2014 \u0645\u062A\u0627\u062D \u0627\u0644\u0622\u0646 \u0641\u064A \u0645\u062F\u0627\u062F.`);
+  } else {
+    lines.push("\u0642\u0631\u064A\u0628\u064B\u0627 \u0641\u064A \u0645\u062F\u0627\u062F.");
+  }
+  const hashtags = (product.features ?? []).map((tag) => tag.replace(/^#/, "").replace(/\s+/g, "_")).filter(Boolean).slice(0, 5).map((tag) => `#${tag}`);
+  return { text: lines.join("\n"), hashtags };
+}
+async function runCycle(trigger) {
+  const at = nowIso();
+  const decisionId = `dec_${crypto2.randomBytes(5).toString("hex")}`;
+  const steps = [];
+  const blockers = [];
+  if (getCredentialsStatus() === "missing") {
+    const blocked = {
+      id: decisionId,
+      at,
+      trigger,
+      status: "blocked",
+      signalId: "",
+      signalTopic: "",
+      why: "Firestore credentials are missing on this server, so the engine cannot read or write the shared database.",
+      steps: [{ step: "credentials", status: "failed", detail: "service account missing" }],
+      blockers: ["server credentials missing"]
+    };
+    await writeDecision(blocked);
+    return blocked;
+  }
+  const decisions = await listCollection(DECISIONS, 100);
+  const draftsToday = decisions.filter(
+    (d) => d.at?.slice(0, 10) === todayKey() && d.productId && d.status === "drafted"
+  ).length;
+  if (draftsToday >= maxDraftsPerDay()) {
+    const idle = {
+      id: decisionId,
+      at,
+      trigger,
+      status: "idle",
+      signalId: "",
+      signalTopic: "",
+      why: `Daily cap reached: ${draftsToday}/${maxDraftsPerDay()} drafts today.`,
+      steps: [{ step: "cap", status: "skipped", detail: "ENGINE_MAX_DRAFTS_PER_DAY reached" }],
+      blockers: []
+    };
+    await writeDecision(idle);
+    return idle;
+  }
+  const picked = await pickSignal();
+  steps.push(...picked.steps);
+  const signal = picked.signal;
+  if (!signal) {
+    const blocked = {
+      id: decisionId,
+      at,
+      trigger,
+      status: "blocked",
+      signalId: "",
+      signalTopic: "",
+      why: "No demand signal was available.",
+      steps,
+      blockers: ["no demand signal"]
+    };
+    await writeDecision(blocked);
+    return blocked;
+  }
+  const generated = await generateViaAmun(signal);
+  let productId = "";
+  let queueProduct = null;
+  let status = "queued";
+  if (generated.ok) {
+    const draft = {
+      ...buildBriefDraft(signal, decisionId),
+      title: generated.product.title,
+      titleEn: generated.product.titleEn,
+      subtitle: generated.product.subtitle,
+      description: generated.product.description,
+      items: generated.product.items,
+      features: generated.product.features,
+      priceEGPMinor: generated.product.priceEGPMinor,
+      priceUSDMinor: generated.product.priceUSDMinor,
+      engineGeneration: "generated_amun"
+    };
+    await setDoc("products", draft.id, draft);
+    productId = draft.id;
+    queueProduct = draft;
+    status = "drafted";
+    steps.push({
+      step: "generate",
+      status: "ok",
+      detail: `AMUN factory produced "${draft.title}" (${draft.items.length} sections) \u2192 draft ${draft.id}`
+    });
+  } else {
+    steps.push({ step: "generate", status: "failed", detail: generated.reason });
+    blockers.push(generated.reason);
+    const brief = buildBriefDraft(signal, decisionId);
+    await setDoc("products", brief.id, brief);
+    productId = brief.id;
+    steps.push({
+      step: "draft",
+      status: "ok",
+      detail: `Draft ${brief.id} saved with the engine's brief, marked pending_amun.`
+    });
+    const existing = await newestAmunProduct();
+    if (existing) {
+      queueProduct = existing;
+      steps.push({
+        step: "reuse",
+        status: "ok",
+        detail: `Queued a post for the newest AMUN product already in MIDAD: ${existing.id} "${existing.title}".`
+      });
+    } else {
+      blockers.push("No AMUN-generated product exists in MIDAD to queue.");
+    }
+  }
+  let queueId = "";
+  if (queueProduct) {
+    const post = composePost({
+      title: queueProduct.title,
+      subtitle: queueProduct.subtitle,
+      description: queueProduct.description,
+      priceEGPMinor: queueProduct.priceEGPMinor,
+      features: queueProduct.features
+    });
+    const item = {
+      id: `q_${crypto2.randomBytes(5).toString("hex")}`,
+      at: nowIso(),
+      productId,
+      productTitle: queueProduct.title,
+      platform: "facebook",
+      text: post.text,
+      hashtags: post.hashtags,
+      status: "awaiting_owner_approval",
+      decisionId,
+      note: "Waiting for the owner's approval. The engine never posts by itself."
+    };
+    await setDoc(QUEUE, item.id, item);
+    queueId = item.id;
+    steps.push({ step: "queue", status: "ok", detail: `Social queue item ${item.id} awaiting approval.` });
+  } else {
+    steps.push({ step: "queue", status: "skipped", detail: "Nothing to queue." });
+  }
+  const settings = await getDoc("settings", "public").catch(() => null);
+  const cardEnabled = Boolean(settings?.cardEnabled);
+  if (!cardEnabled) {
+    blockers.push(
+      "Card checkout is off (adapter returns 501 until a Paymob/Stripe key exists). InstaPay and Vodafone Cash with a receipt upload work today."
+    );
+  }
+  if (!String(settings?.whatsappNumber ?? "").trim()) {
+    blockers.push("No support WhatsApp number in store settings, so the storefront has no live support line.");
+  }
+  const decision = {
+    id: decisionId,
+    at,
+    trigger,
+    status,
+    signalId: signal.id,
+    signalTopic: signal.topic,
+    why: `Chose "${signal.topic}" from ${signal.source} (score ${signal.score}). ${signal.evidence}`,
+    steps,
+    productId,
+    queueId,
+    blockers
+  };
+  await writeDecision(decision);
+  await patchDoc(SIGNALS, signal.id, { usedByDecisionId: decisionId }).catch(() => void 0);
+  return decision;
+}
+async function writeDecision(decision) {
+  await setDoc(DECISIONS, decision.id, decision);
+  const previous = await getDoc(STATE, STATE_ID).catch(() => null);
+  const state = {
+    enabled: String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off",
+    intervalMinutes: intervalMinutes(),
+    lastRunAt: decision.at,
+    lastDecisionId: decision.id,
+    lastStatus: decision.status,
+    runs: (previous?.runs ?? 0) + 1,
+    draftsCreated: (previous?.draftsCreated ?? 0) + (decision.status === "drafted" ? 1 : 0),
+    queueItems: (previous?.queueItems ?? 0) + (decision.queueId ? 1 : 0)
+  };
+  await setDoc(STATE, STATE_ID, state);
+}
+var running = false;
+var schedulerStarted = false;
+async function scheduledRun(trigger) {
+  if (running) return;
+  running = true;
+  try {
+    const decision = await runCycle(trigger);
+    console.log(`[engine] ${trigger} run \u2192 ${decision.status} (${decision.id})`);
+  } catch (err) {
+    console.error("[engine] run failed:", err.message);
+  } finally {
+    running = false;
+  }
+}
+async function isDue() {
+  const state = await getDoc(STATE, STATE_ID).catch(() => null);
+  if (!state?.lastRunAt) return true;
+  const last = Date.parse(state.lastRunAt);
+  if (!Number.isFinite(last)) return true;
+  return Date.now() - last >= intervalMinutes() * 60 * 1e3;
+}
+function startScheduler() {
+  if (schedulerStarted) return;
+  schedulerStarted = true;
+  if (String(process.env.ENGINE_AUTO ?? "on").toLowerCase() === "off") {
+    console.log("[engine] auto run is off (ENGINE_AUTO=off)");
+    return;
+  }
+  const every = intervalMinutes() * 60 * 1e3;
+  setTimeout(() => {
+    void scheduledRun("auto");
+  }, 120 * 1e3).unref?.();
+  setInterval(() => {
+    void scheduledRun("auto");
+  }, every).unref?.();
+  console.log(`[engine] auto run every ${intervalMinutes()} minute(s)`);
+}
+function mountEngine(app2) {
+  app2.get("/api/engine/health", async (_req, res) => {
+    try {
+      const state = await getDoc(STATE, STATE_ID).catch(() => null);
+      const decisions = await listCollection(DECISIONS, 100).catch(() => []);
+      const queue = await listCollection(QUEUE, 100).catch(() => []);
+      const products = await listCollection("products", 100).catch(() => []);
+      res.json({
+        ok: true,
+        autoRun: String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off",
+        intervalMinutes: intervalMinutes(),
+        maxDraftsPerDay: maxDraftsPerDay(),
+        amunFactoryConfigured: Boolean(
+          String(process.env.AMUN_FACTORY_URL ?? "").trim() && String(process.env.AMUN_FACTORY_KEY ?? "").trim()
+        ),
+        tootRadarConfigured: Boolean(String(process.env.TOOT_RADAR_KEY ?? "").trim()),
+        credentials: getCredentialsStatus(),
+        state: state ?? null,
+        counts: {
+          decisions: decisions.length,
+          draftsPendingAmun: products.filter(
+            (p) => p.engineGeneration === "pending_amun"
+          ).length,
+          draftsFromEngine: products.filter(
+            (p) => p.engineSource === "engine"
+          ).length,
+          queueAwaitingApproval: queue.filter((q) => q.status === "awaiting_owner_approval").length
+        },
+        lastDecision: decisions.sort((a, b) => (b.at || "").localeCompare(a.at || ""))[0] ?? null
+      });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app2.post("/api/engine/tick", async (req, res) => {
+    if (!engineKeyOk(req)) {
+      res.status(401).json({ error: "invalid engine key" });
+      return;
+    }
+    try {
+      const force = String(req.query.force ?? "") === "1";
+      if (!force && !await isDue()) {
+        res.json({ ok: true, ran: false, reason: "not due yet" });
+        return;
+      }
+      const decision = await runCycle("tick");
+      res.json({ ok: true, ran: true, decision });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app2.post("/api/engine/run", requireOwnerOrEngineKey, async (req, res) => {
+    try {
+      const decision = await runCycle("manual");
+      res.json({ ok: true, decision });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app2.get("/api/engine/decisions", requireOwnerOrEngineKey, async (_req, res) => {
+    try {
+      const decisions = await listCollection(DECISIONS, 100);
+      decisions.sort((a, b) => (b.at || "").localeCompare(a.at || ""));
+      res.json({ decisions: decisions.slice(0, 30) });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app2.get("/api/engine/queue", requireOwnerOrEngineKey, async (_req, res) => {
+    try {
+      const queue = await listCollection(QUEUE, 100);
+      queue.sort((a, b) => (b.at || "").localeCompare(a.at || ""));
+      res.json({ queue });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app2.post("/api/engine/queue/:id/approve", requireOwner, async (req, res) => {
+    try {
+      const id = String(req.params.id ?? "");
+      const item = await getDoc(QUEUE, id);
+      if (!item) {
+        res.status(404).json({ error: "Queue item not found" });
+        return;
+      }
+      const owner = req.owner;
+      await patchDoc(QUEUE, id, {
+        status: "approved",
+        approvedAt: nowIso(),
+        approvedBy: owner?.email ?? "owner"
+      });
+      res.json({ ok: true, id, status: "approved" });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app2.post("/api/engine/queue/:id/reject", requireOwner, async (req, res) => {
+    try {
+      const id = String(req.params.id ?? "");
+      const item = await getDoc(QUEUE, id);
+      if (!item) {
+        res.status(404).json({ error: "Queue item not found" });
+        return;
+      }
+      await patchDoc(QUEUE, id, { status: "rejected", rejectedAt: nowIso() });
+      res.json({ ok: true, id, status: "rejected" });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  startScheduler();
 }
 
 // server.ts
@@ -2604,7 +3260,7 @@ app.post("/api/copilot", requireOwner, async (req, res) => {
       settings
     });
     const thread = {
-      id: `rt_${crypto2.randomBytes(6).toString("hex")}`,
+      id: `rt_${crypto3.randomBytes(6).toString("hex")}`,
       customerMessage,
       replies: [out.short, out.warm, out.firm],
       factsUsed: out.factsUsed,
@@ -2719,7 +3375,7 @@ app.post("/api/studio/products", requireOwner, async (req, res) => {
       return;
     }
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    const id = `prd_${crypto2.randomBytes(6).toString("hex")}`;
+    const id = `prd_${crypto3.randomBytes(6).toString("hex")}`;
     const priceEGPMinor = body.priceEGPString ? parsePriceToMinor(String(body.priceEGPString)) : 0;
     const priceUSDMinor = body.priceUSDString ? parsePriceToMinor(String(body.priceUSDString)) : 0;
     assertMoney(priceEGPMinor, "priceEGPMinor");
@@ -2752,6 +3408,167 @@ app.post("/api/studio/products", requireOwner, async (req, res) => {
     };
     await setDoc("products", id, product);
     res.status(201).json({ product });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+app.patch("/api/ingest/product/:id", async (req, res) => {
+  const expected = String(process.env.AMUN_PUBLISH_KEY || "").trim();
+  if (!expected) {
+    res.status(503).json({ error: "AMUN_PUBLISH_KEY is not configured on this service" });
+    return;
+  }
+  const provided = String(req.header("x-amun-key") || "").trim();
+  const aBuf = Buffer.from(provided);
+  const bBuf = Buffer.from(expected);
+  if (!(aBuf.length === bBuf.length && crypto3.timingSafeEqual(aBuf, bBuf))) {
+    res.status(401).json({ error: "invalid publish key" });
+    return;
+  }
+  const id = String(req.params.id || "").trim();
+  if (!/^prd_[a-f0-9]{6,32}$/.test(id)) {
+    res.status(400).json({ error: "invalid product id" });
+    return;
+  }
+  try {
+    const existing = await getDoc("products", id);
+    if (!existing) {
+      res.status(404).json({ error: "Product not found" });
+      return;
+    }
+    const body = req.body;
+    const patch = { updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+    if (typeof body.description === "string" && body.description.trim()) {
+      patch.description = body.description.trim().slice(0, 2e3);
+    }
+    if (Array.isArray(body.keywords)) {
+      patch.features = body.keywords.map(String).slice(0, 8);
+    }
+    if (typeof body.subtitle === "string") {
+      patch.subtitle = body.subtitle.trim().slice(0, 240);
+    }
+    await patchDoc("products", id, patch);
+    const updated = await getDoc("products", id);
+    res.json({ ok: true, productId: id, description: updated?.description || "", features: updated?.features || [] });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+app.delete("/api/ingest/product/:id", async (req, res) => {
+  const expected = String(process.env.AMUN_PUBLISH_KEY || "").trim();
+  if (!expected) {
+    res.status(503).json({ error: "AMUN_PUBLISH_KEY is not configured on this service" });
+    return;
+  }
+  const provided = String(req.header("x-amun-key") || "").trim();
+  const aBuf = Buffer.from(provided);
+  const bBuf = Buffer.from(expected);
+  if (!(aBuf.length === bBuf.length && crypto3.timingSafeEqual(aBuf, bBuf))) {
+    res.status(401).json({ error: "invalid publish key" });
+    return;
+  }
+  const id = String(req.params.id || "").trim();
+  if (!/^prd_[a-f0-9]{6,32}$/.test(id)) {
+    res.status(400).json({ error: "invalid product id" });
+    return;
+  }
+  try {
+    const existing = await getDoc("products", id);
+    if (!existing) {
+      res.status(404).json({ error: "Product not found" });
+      return;
+    }
+    await deleteDoc("products", id);
+    res.json({ ok: true, deleted: id, title: existing.title });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+app.post("/api/ingest/product", async (req, res) => {
+  const expected = String(process.env.AMUN_PUBLISH_KEY || "").trim();
+  if (!expected) {
+    res.status(503).json({ error: "AMUN_PUBLISH_KEY is not configured on this service" });
+    return;
+  }
+  const provided = String(req.header("x-amun-key") || "").trim();
+  const aBuf = Buffer.from(provided);
+  const bBuf = Buffer.from(expected);
+  const keyOk = aBuf.length === bBuf.length && crypto3.timingSafeEqual(aBuf, bBuf);
+  if (!keyOk) {
+    res.status(401).json({ error: "invalid publish key" });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const body = req.body;
+    const title = String(body.title || "").trim().slice(0, 180);
+    if (!title) {
+      res.status(400).json({ error: "Title is required" });
+      return;
+    }
+    const rawSections = Array.isArray(body.sections) ? body.sections : [];
+    const items = rawSections.map((section) => {
+      const heading = String(section?.heading || "").trim().slice(0, 200);
+      const text = String(section?.body || "").trim().slice(0, 12e3);
+      const stop = text.search(/[.!؟]/);
+      const keyTakeaway = stop > 12 ? text.slice(0, stop + 1).slice(0, 220) : "";
+      return { title: heading, body: text, keyTakeaway };
+    }).filter((item) => item.title && item.body).slice(0, 30);
+    const coverImageUrl = String(body.coverImageUrl || "").trim();
+    if (!coverImageUrl) {
+      res.status(400).json({ error: "coverImageUrl is required: a listing needs a cover" });
+      return;
+    }
+    assertValidImageOrThrow(coverImageUrl, "coverImageUrl");
+    const previewImages = Array.isArray(body.previewImages) ? body.previewImages.map(String).slice(0, 3) : [];
+    if (previewImages.length !== 3) {
+      res.status(400).json({ error: "exactly 3 previewImages are required" });
+      return;
+    }
+    previewImages.forEach((image, index) => assertValidImageOrThrow(image, `previewImages[${index}]`));
+    const priceEGPMinor = parsePriceToMinor(String(body.priceEGPString || ""));
+    const priceUSDMinor = parsePriceToMinor(String(body.priceUSDString || ""));
+    assertMoney(priceEGPMinor, "priceEGPMinor");
+    assertMoney(priceUSDMinor, "priceUSDMinor");
+    if (priceEGPMinor <= 0) {
+      res.status(400).json({ error: "priceEGPString must be greater than zero" });
+      return;
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const id = `prd_${crypto3.randomBytes(6).toString("hex")}`;
+    const product = {
+      id,
+      type: "ebook",
+      title,
+      titleEn: String(body.titleEn || "").trim().slice(0, 180),
+      subtitle: String(body.subtitle || "").trim().slice(0, 240),
+      description: String(body.description || "").trim().slice(0, 2e3),
+      descriptionEn: "",
+      language: "ar",
+      targetMarket: "EG",
+      items,
+      features: Array.isArray(body.keywords) ? body.keywords.map(String).slice(0, 8) : [],
+      assets: [],
+      designConfig: { theme: "navy-gold", coverImageUrl, previewImages },
+      status: "ready",
+      priceEGPMinor,
+      priceUSDMinor,
+      deliveryKind: PRODUCT_TYPE_META["ebook"].deliveryKind,
+      createdAt: now,
+      updatedAt: now
+    };
+    await setDoc("products", id, product);
+    res.status(201).json({
+      ok: true,
+      productId: id,
+      title,
+      chapters: items.length,
+      images: 1 + previewImages.length,
+      price: { egp: priceEGPMinor / 100, usd: priceUSDMinor / 100 }
+    });
   } catch (err) {
     handleServerError(res, err);
   }
@@ -2837,6 +3654,14 @@ app.delete("/api/studio/products/:id", requireOwner, async (req, res) => {
   }
 });
 app.post("/api/generate/product", requireOwner, async (req, res) => {
+  if (String(process.env.MIDAD_FACTORY ?? "off").toLowerCase() !== "on") {
+    res.status(410).json({
+      error: "\u0645\u0635\u0646\u0639 \u0645\u062F\u0627\u062F \u0645\u062A\u0648\u0642\u0641. \u0627\u0644\u062A\u0648\u0644\u064A\u062F \u0645\u0633\u0624\u0648\u0644\u064A\u0629 \u0622\u0645\u0648\u0646 \u0627\u0633\u062A\u0648\u062F\u064A\u0648\u060C \u0648\u0627\u0644\u0645\u0646\u062A\u062C \u0628\u064A\u0646\u0632\u0644 \u0647\u0646\u0627 \u062C\u0627\u0647\u0632.",
+      code: "FACTORY_MOVED_TO_AMUN",
+      factory: "https://amun-1.onrender.com/app/studio-v2"
+    });
+    return;
+  }
   const parsed = generateProductRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -2993,6 +3818,7 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req, res) => {
     handleServerError(res, err);
   }
 });
+mountEngine(app);
 async function start() {
   const isProd = process.env.NODE_ENV === "production";
   if (isProd) {

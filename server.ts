@@ -52,6 +52,7 @@ import {
   setDoc,
 } from "./server/firestore.ts";
 import { generateProductDraft } from "./server/gemini.ts";
+import { mountEngine } from "./server/engine.ts";
 
 // R1: Exit immediately with the exact message if FIRESTORE_DATABASE_ID is missing or empty.
 // Only explicit non-production --dev-preview boots the UI shell without a DB id; it NEVER
@@ -1241,6 +1242,16 @@ app.delete("/api/studio/products/:id", requireOwner, async (req: Request, res: R
 // ==================================================
 
 app.post("/api/generate/product", requireOwner, async (req: Request, res: Response) => {
+  // De-duplication: product generation belongs to AMUN. MIDAD only receives finished products
+  // through /api/ingest/product. Set MIDAD_FACTORY=on to re-enable this legacy path.
+  if (String(process.env.MIDAD_FACTORY ?? "off").toLowerCase() !== "on") {
+    res.status(410).json({
+      error: "مصنع مداد متوقف. التوليد مسؤولية آمون استوديو، والمنتج بينزل هنا جاهز.",
+      code: "FACTORY_MOVED_TO_AMUN",
+      factory: "https://amun-1.onrender.com/app/studio-v2",
+    });
+    return;
+  }
   const parsed = generateProductRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -1443,6 +1454,12 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, 
     handleServerError(res, err);
   }
 });
+
+// ==================================================
+// The engine (one unattended loop, one shared database)
+// ==================================================
+
+mountEngine(app);
 
 // ==================================================
 // Static / Vite SPA Hosting
