@@ -335,10 +335,11 @@ async function generateViaAmun(
 ): Promise<{ ok: true; product: GeneratedProduct } | { ok: false; reason: string }> {
   // AMUN proves itself with the same shared secret it already uses to publish into MIDAD,
   // so the loop works without a new variable on either side.
-  const base = String(process.env.AMUN_FACTORY_URL ?? "https://amun-1.onrender.com")
-    .trim()
-    .replace(/\/+$/, "");
-  const key = String(process.env.AMUN_FACTORY_KEY ?? process.env.AMUN_PUBLISH_KEY ?? "").trim();
+  const base =
+    String(process.env.AMUN_FACTORY_URL ?? "")
+      .trim()
+      .replace(/\/+$/, "") || "https://amun-1.onrender.com";
+  const key = String(process.env.AMUN_FACTORY_KEY || process.env.AMUN_PUBLISH_KEY || "").trim();
   if (!base || !key) {
     return {
       ok: false,
@@ -349,9 +350,9 @@ async function generateViaAmun(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 240000);
   try {
-    const res = await fetch(`${base}/api/factory/generate`, {
+    const res = await fetch(`${base}/api/factory/engine/generate`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-factory-key": key },
+      headers: { "Content-Type": "application/json", "x-amun-key": key },
       body: JSON.stringify({
         topic: signal.topic,
         productType: signal.productType,
@@ -734,8 +735,7 @@ export function mountEngine(app: Express): void {
         intervalMinutes: intervalMinutes(),
         maxDraftsPerDay: maxDraftsPerDay(),
         amunFactoryConfigured: Boolean(
-          String(process.env.AMUN_FACTORY_URL ?? "").trim() &&
-            String(process.env.AMUN_FACTORY_KEY ?? "").trim()
+          String(process.env.AMUN_FACTORY_KEY || process.env.AMUN_PUBLISH_KEY || "").trim()
         ),
         tootRadarConfigured: Boolean(String(process.env.TOOT_RADAR_KEY ?? "").trim()),
         credentials: getCredentialsStatus(),
