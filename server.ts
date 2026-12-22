@@ -37,6 +37,7 @@ import {
   type AssistantMessage,
 } from "./server/aiSurfaces.ts";
 import { getOwnerEmails, requireOwner } from "./server/auth.ts";
+import { shippingFeeForGovernorate } from "./src/shared/shipping.ts";
 import { getCardPaymentAdapter } from "./server/payments.ts";
 import { publicRateLimiter } from "./server/rateLimit.ts";
 import {
@@ -356,6 +357,103 @@ app.post("/api/discount/check", publicRateLimiter, async (req: Request, res: Res
     });
   } catch (err) {
     logRouteFail("/api/discount/check", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+// Public order creation. The product price comes from the published edition, never from the client,
+// and shipping is added on top by governorate because the supplier collects it on delivery.
+app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const code = String(body.code || "").trim().toUpperCase();
+  const editionSlug = String(body.editionSlug || "").trim();
+  const customerName = String(body.customerName || "").trim().slice(0, 120);
+  const customerContact = String(body.customerContact || "").trim().slice(0, 160);
+  const governorate = String(body.governorate || "").trim();
+  const paymentMethod = String(body.paymentMethod || "").trim();
+  const receiptUrl = typeof body.receiptUrl === "string" ? body.receiptUrl : "";
+  const customerEmail = String(body.customerEmail || "").trim().slice(0, 200);
+  const customerPhone = String(body.customerPhone || "").trim().slice(0, 40);
+  const discountCode = String(body.discountCode || "").trim().toUpperCase();
+
+  if (!isValidOrderCode(code) || !isValidSlug(editionSlug)) {
+    res.status(400).json({ ok: false, reason: "بيانات الطلب غير صحيحة." });
+    return;
+  }
+  if (!customerName || !customerContact) {
+    res.status(400).json({ ok: false, reason: "الاسم ووسيلة التواصل مطلوبان." });
+    return;
+  }
+  if (!governorate) {
+    res.status(400).json({ ok: false, reason: "اختر المحافظة لحساب الشحن." });
+    return;
+  }
+  if (!["instapay", "wallet", "card", "bank"].includes(paymentMethod)) {
+    res.status(400).json({ ok: false, reason: "وسيلة الدفع غير معروفة." });
+    return;
+  }
+  if (paymentMethod !== "card" && !receiptUrl) {
+    res.status(400).json({ ok: false, reason: "إيصال التحويل مطلوب قبل إرسال الطلب." });
+    return;
+  }
+  if (receiptUrl.length > 380000) {
+    res.status(400).json({ ok: false, reason: "صورة الإيصال كبيرة — اضغطها وأعد المحاولة." });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ ok: false, reason: "server credentials missing" });
+    return;
+  }
+  try {
+    const edition = await getDoc<Edition>("editions", editionSlug);
+    if (!edition || edition.status !== "published") {
+      res.status(404).json({ ok: false, reason: "هذا المنتج غير متاح." });
+      return;
+    }
+    let discountAmountEGPMinor = 0;
+    if (discountCode) {
+      const disc = await getDoc<Discount>("discounts", discountCode);
+      if (disc && disc.active === true) {
+        discountAmountEGPMinor = computeDiscountAmountMinor(edition.priceEGPMinor, disc);
+      }
+    }
+    const shippingEGPMinor = shippingFeeForGovernorate(governorate);
+    const totalEGPMinor =
+      Math.max(0, edition.priceEGPMinor - discountAmountEGPMinor) + shippingEGPMinor;
+    assertMoney(totalEGPMinor, "totalEGPMinor");
+    const existing = await getDoc<Order>("orders", code).catch(() => null);
+    if (existing) {
+      res.status(409).json({ ok: false, reason: "كود الطلب مستخدم بالفعل — أعد المحاولة." });
+      return;
+    }
+    const now = new Date().toISOString();
+    const payload: Record<string, unknown> = {
+      code,
+      editionSlug,
+      items: [{ productId: editionSlug, title: edition.title, priceMinor: edition.priceEGPMinor, qty: 1 }],
+      totalEGPMinor,
+      shippingEGPMinor,
+      governorate,
+      currency: "EGP",
+      paymentMethod,
+      customerName,
+      customerContact,
+      status: "pending_review",
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (customerEmail) payload.customerEmail = customerEmail;
+    if (customerPhone) payload.customerPhone = customerPhone;
+    if (receiptUrl) payload.receiptUrl = receiptUrl;
+    if (discountCode && discountAmountEGPMinor > 0) {
+      payload.discountCode = discountCode;
+      payload.discountAmountEGPMinor = discountAmountEGPMinor;
+    }
+    await setDoc("orders", code, payload);
+    logRouteFail("/api/orders", 200, `created ${code} ${totalEGPMinor}`);
+    res.json({ ok: true, code, totalEGPMinor, shippingEGPMinor, discountAmountEGPMinor });
+  } catch (err) {
+    logRouteFail("/api/orders", 500, err instanceof Error ? err.message : "err");
     handleServerError(res, err);
   }
 });
