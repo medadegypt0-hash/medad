@@ -388,11 +388,11 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
     res.status(400).json({ ok: false, reason: "اختر المحافظة لحساب الشحن." });
     return;
   }
-  if (!["instapay", "wallet", "card", "bank"].includes(paymentMethod)) {
+  if (!["instapay", "wallet", "card", "bank", "cod"].includes(paymentMethod)) {
     res.status(400).json({ ok: false, reason: "وسيلة الدفع غير معروفة." });
     return;
   }
-  if (paymentMethod !== "card" && !receiptUrl) {
+  if (!["cod", "card"].includes(paymentMethod) && !receiptUrl) {
     res.status(400).json({ ok: false, reason: "إيصال التحويل مطلوب قبل إرسال الطلب." });
     return;
   }
