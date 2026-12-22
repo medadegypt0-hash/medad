@@ -384,7 +384,7 @@ async function generateViaAmun(
  };
  }
  const controller = new AbortController();
- const timer = setTimeout(() => controller.abort(), 240000);
+ const timer = setTimeout(() => controller.abort(), 900000);
  try {
  const res = await fetch(`${base}/api/factory/engine/generate`, {
  method: "POST",
@@ -595,7 +595,10 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  return blocked;
  }
 
- const generated = await generateViaAmun(signal);
+ let generated = await generateViaAmun(signal);
+  if (!generated.ok && /abort|unreachable|fetch failed/i.test(generated.reason)) {
+    generated = await generateViaAmun(signal);
+  }
  let productId = "";
  let queueProduct: { title: string; subtitle?: string; description?: string; priceEGPMinor: number; features?: string[] } | null =
  null;
