@@ -78,6 +78,7 @@ export interface Listing {
   priceEGPMinor: number;
   creativeSource: "amun" | "gemini" | "template";
   adCopy: string[];
+  coverVerified?: boolean;
 }
 export function collectImageUrls(value: unknown, out: string[] = []): string[] {
   if (typeof value === "string") {
@@ -539,13 +540,13 @@ async function askGemini(prompt: string, maxTokens = 700): Promise<string> {
     clearTimeout(timer);
   }
 }
-async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: string[]; cover: string; note: string }> {
+async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: string[]; cover: string; note: string; verified?: boolean }> {
   if (String(process.env.COMPANY_AMUN_CREATIVE ?? "on").toLowerCase() === "off") {
     return { images: [], cover: "", note: "COMPANY_AMUN_CREATIVE is off." };
   }
   const supplierImages = (product.supplierImages ?? []).map(String).filter(Boolean);
   if (supplierImages.length >= 4) {
-    return { images: supplierImages.slice(0, 4), cover: supplierImages[0], note: "صور من كتالوج المورد" };
+    return { images: supplierImages.slice(0, 4), cover: supplierImages[0], note: "صور من كتالوج المورد", verified: true };
   }
   const base =
     String(process.env.AMUN_FACTORY_URL ?? "").trim().replace(/\/+$/, "") || "https://amun-1.onrender.com";
@@ -590,8 +591,8 @@ async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: stri
     clearTimeout(timer);
   }
 }
-async function amunCreative(product: CompanyProduct): Promise<{ images: string[]; cover: string; note: string }> {
-  let last: { images: string[]; cover: string; note: string } = { images: [], cover: "", note: "AMUN was not called." };
+async function amunCreative(product: CompanyProduct): Promise<{ images: string[]; cover: string; note: string; verified?: boolean }> {
+  let last: { images: string[]; cover: string; note: string; verified?: boolean } = { images: [], cover: "", note: "AMUN was not called." };
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     last = await amunCreativeOnce(product);
     if (last.images.length >= 4) return last;
@@ -826,7 +827,8 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
     ),
     bullets: (lines.slice(2, 5).length > 0 ? lines.slice(2, 5) : audience.triggers).map((line) => shorten(line, 160)),
     images: amun.images,
-    imageKind: amun.images.length > 0 ? "designed_cover" : "brief_only",
+    imageKind: amun.images.length > 0 ? (amun.verified ? "supplier_catalogue" : "designed_cover") : "brief_only",
+    coverVerified: amun.verified === true,
     priceEGPMinor: product.sellPriceEGPMinor,
     creativeSource: amun.images.length > 0 ? "amun" : copyText ? "gemini" : "template",
     adCopy: (lines.slice(2, 5).length > 0 ? lines.slice(2, 5) : audience.triggers).map((line) => shorten(line, 200)),
@@ -1314,6 +1316,16 @@ export async function writeCatalogueEntry(
     updatedAt: now,
   };
   await setDoc("products", id, doc);
+  const coverVerified = listing.coverVerified === true;
+  if (product.verdict === "go" && !coverVerified) {
+    await setDoc("products", id, { ...doc, status: "ready" });
+    return {
+      ok: true,
+      id,
+      slug: "",
+      note: "الغلاف مش متأكد إنه بيعرض المنتج نفسه — الكارت اتكتب والمنتج مستني صورة مورد حقيقية قبل النشر.",
+    };
+  }
   if (product.verdict === "go") {
     await setDoc("editions", slug, {
       slug,
@@ -1619,7 +1631,38 @@ export function mountCompany(app: Express): void {
       sendError(res, err);
     }
   });
-  app.post("/api/company/run", requireOwnerOrKey, async (_req: Request, res: Response) => {
+  app.post("/api/company/edition/:slug/cover", requireOwnerOrKey, async (req: Request, res: Response) => {
+  try {
+    const slug = String(req.params.slug || "").trim();
+    const coverImageUrl = String(req.body?.coverImageUrl || "").trim();
+    const previewImages = Array.isArray(req.body?.previewImages)
+      ? (req.body.previewImages as unknown[]).map(String).filter(Boolean).slice(0, 3)
+      : [];
+    if (!slug || !coverImageUrl || previewImages.length < 3) {
+      res.status(400).json({ error: "محتاج slug وغلاف و٣ معاينات." });
+      return;
+    }
+    const edition = await getDoc<Record<string, unknown>>("editions", slug);
+    if (!edition) {
+      res.status(404).json({ error: "Edition not found" });
+      return;
+    }
+    const images = [coverImageUrl, ...previewImages];
+    await setDoc("editions", slug, { coverImageUrl, previewImages, coverVerified: true, updatedAt: nowIso() }, { merge: true });
+    const productId = String(edition.productId ?? "");
+    if (productId) {
+      const product = await getDoc<CompanyProduct>(PRODUCTS, productId).catch(() => null);
+      if (product) {
+        const listing = { ...(product.listing as Listing), images, imageKind: "supplier_catalogue" as const, coverVerified: true };
+        await setDoc(PRODUCTS, productId, { ...product, listing } as unknown as Record<string, unknown>);
+      }
+    }
+    res.json({ ok: true, slug, images });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+app.post("/api/company/run", requireOwnerOrKey, async (_req: Request, res: Response) => {
     try {
       const run = await safePass("manual");
       res.json({ ok: true, run });
