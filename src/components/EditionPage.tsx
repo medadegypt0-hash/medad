@@ -11,6 +11,7 @@ import {
   Zap,
 } from "lucide-react";
 import { formatMinor } from "../shared/money";
+import { shippingSummaryAr } from "../shared/shipping";
 import { PRODUCT_TYPE_META, type Edition, type PublicSettings } from "../shared/types";
 import { ColdStartLoader } from "./ColdStartLoader";
 import { readPublicEditionFromFirestore } from "../lib/clientFirestore";
@@ -121,6 +122,8 @@ export function EditionPage({
 
   // Lightbox scroll lock + keyboard navigation
   const previews = edition?.previewImages ?? [];
+  // A shipped product is not a page count: the item chip only makes sense for digital editions.
+  const isPhysicalEdition = (edition as { physical?: boolean } | null)?.physical === true;
   useEffect(() => {
     if (lightboxIdx === null) return;
     const prevOverflow = document.body.style.overflow;
@@ -271,11 +274,18 @@ export function EditionPage({
 
             {/* Small gold-dot metadata chips */}
             <div className="mt-4 flex flex-wrap items-center gap-3 text-[12px] text-[#C9C3B6]">
-              <span className="inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] px-3.5 py-1">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#D4AF37]" aria-hidden="true" />
-                <span className="tabular-nums">{edition.pages}</span>
-                <span>{lang === "ar" ? "صفحة / عنصر" : "items"}</span>
-              </span>
+              {isPhysicalEdition ? (
+                <span className="inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] px-3.5 py-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#D4AF37]" aria-hidden="true" />
+                  <span>{lang === "ar" ? "الشحن حسب المحافظة" : "shipping by governorate"}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] px-3.5 py-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#D4AF37]" aria-hidden="true" />
+                  <span className="tabular-nums">{edition.pages}</span>
+                  <span>{lang === "ar" ? "صفحة / عنصر" : "items"}</span>
+                </span>
+              )}
               <span className="inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] px-3.5 py-1">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#D4AF37]" aria-hidden="true" />
                 <span>{edition.format}</span>
@@ -285,6 +295,14 @@ export function EditionPage({
             <p className="mt-5 text-[14px] leading-[1.8] text-[#C9C3B6]">
               {edition.description}
             </p>
+
+            {isPhysicalEdition && (
+              <p className="mt-3 text-[12px] leading-[1.8] text-[#8A93A5]">
+                {lang === "ar"
+                  ? `الشحن يُضاف عند إتمام الطلب حسب المحافظة ويُدفع للمندوب عند الاستلام: ${shippingSummaryAr()}`
+                  : "Shipping is added at checkout by governorate and paid to the courier on delivery."}
+              </p>
+            )}
 
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <button
