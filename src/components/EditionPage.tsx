@@ -183,31 +183,27 @@ export function EditionPage({
   const meta = PRODUCT_TYPE_META[edition.type];
   const deliveryLine = settings.deliveryTimeNote?.trim()
     ? settings.deliveryTimeNote.trim()
-    : "تسليم فوري بعد تأكيد الدفع";
+    : "التوصيل من ٢ لـ ٣ أيام عمل بعد تأكيد الطلب بالتليفون";
 
   const related = allEditions
     .filter((e) => e.slug !== edition.slug && e.status === "published")
     .slice(0, 2);
 
   const trustItems = [
-    { icon: Zap, ar: "تسليم فوري", en: "Instant Delivery" },
-    { icon: ShieldCheck, ar: "دفع آمن", en: "Secure Payment" },
-    { icon: RefreshCcw, ar: "ضمان استرداد", en: "Refund Policy" },
+    { icon: Zap, ar: "توصيل ٢-٣ أيام", en: "2-3 Day Delivery" },
+    { icon: ShieldCheck, ar: "الدفع عند الاستلام", en: "Cash on Delivery" },
+    { icon: RefreshCcw, ar: "تأكيد المقاس بالتليفون", en: "Size Confirmed by Phone" },
     { icon: Headphones, ar: "دعم بالعربي", en: "Arabic Support" },
-    { icon: FileCheck2, ar: "ترخيص واضح", en: "Clear License" },
+    { icon: FileCheck2, ar: "توصيل لكل مصر", en: "Delivery Across Egypt" },
   ];
 
   const faqItems = [
     {
       q: lang === "ar" ? "الدفع" : "Payment",
       a:
-        settings.instapayHandle || settings.walletNumber
-          ? lang === "ar"
-            ? "الدفع يتم يدوياً عبر إنستاباي أو فودافون كاش مع رفع إيصال التحويل، ويراجع المالك الإيصال لتأكيد الطلب."
-            : "Payment is reviewed manually via InstaPay or Vodafone Cash after you upload your transfer receipt."
-          : lang === "ar"
-            ? "بيانات التحويل متاحة في صفحة إتمام الطلب عند تفعيل الإعدادات."
-            : "Transfer details are shown on checkout once configured in settings.",
+        lang === "ar"
+          ? "الدفع كاش للمندوب عند الاستلام. مفيش أي تحويل قبل الشحن، والشحن حسب المحافظة بيتضاف على سعر المنتج."
+          : "Cash to the courier on delivery. No transfer before shipping; shipping by governorate is added to the product price.",
     },
     {
       q: lang === "ar" ? "التسليم" : "Delivery",
@@ -232,7 +228,7 @@ export function EditionPage({
             {lang === "ar" ? "الرئيسية" : "Home"}
           </button>
           <span aria-hidden="true">/</span>
-          <span>{lang === "ar" ? meta.labelAr : meta.labelEn}</span>
+          <span>{isPhysicalEdition ? (lang === "ar" ? "ملابس" : "Clothing") : lang === "ar" ? meta.labelAr : meta.labelEn}</span>
           <span aria-hidden="true">/</span>
           <span className="text-[#F2EDE3] truncate max-w-[260px]">{edition.title}</span>
         </nav>
@@ -381,7 +377,11 @@ export function EditionPage({
                 {lang === "ar" ? "التسليم" : "Delivery"}
               </h2>
               <p className="text-[14px] leading-[1.8] text-[#F2EDE3]">
-                {edition.deliveryKind === "course"
+                {isPhysicalEdition
+                  ? lang === "ar"
+                    ? "التوصيل من ٢ لـ ٣ أيام عمل داخل مصر. بتدفع للمندوب عند الاستلام، والشحن حسب المحافظة. بنتأكد من المقاس والعنوان بالتليفون قبل الشحن."
+                    : "Delivery in 2-3 working days inside Egypt. You pay the courier on delivery, shipping by governorate. We confirm size and address by phone before shipping."
+                  : edition.deliveryKind === "course"
                   ? lang === "ar"
                     ? "تُفتح دروس الكورس باستخدام كود الطلب الخاص بك."
                     : "Course lessons unlock using your order code."
