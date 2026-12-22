@@ -100,7 +100,7 @@ export interface CompanyProduct {
   at: string;
   name: string;
   category: string;
-  source: "toot-radar" | "midad-orders" | "seed";
+  source: "toot-radar" | "midad-orders" | "seed" | "msweq-catalogue";
   evidence: string;
   demandScore: number;
   supplierName: string;
@@ -123,6 +123,7 @@ export interface CompanyProduct {
   audience?: Audience;
   listing?: Listing;
   supplierImages?: string[];
+  slugOverride?: string;
   note?: string;
 }
 const AGENT_SEED: CompanyAgent[] = [
@@ -443,6 +444,180 @@ async function readRadarCandidates(): Promise<{ items: CompanyProduct[]; note: s
     clearTimeout(timer);
   }
 }
+const CATALOGUE = "company_catalogue";
+const CATALOGUE_ID = "msweq";
+export interface CatalogueProduct {
+  id: string;
+  name: string;
+  category?: string;
+  base_price_egp: number;
+  supplier_suggested_price_egp?: number;
+  suggested_price_40pct_egp?: number;
+  net_margin_pct?: number;
+  stock_units?: number;
+  images?: string[];
+  product_url?: string;
+  popularity_rank?: number;
+  popularity_evidence?: string;
+}
+function cataloguePhoto(entry: CatalogueProduct): string {
+  const images = (entry.images ?? []).map((url) => String(url ?? "").trim());
+  return images.find((url) => /^https?:\/\//i.test(url)) ?? "";
+}
+function catalogueCandidate(entry: CatalogueProduct): CompanyProduct | null {
+  const unit = Math.round(Number(entry.base_price_egp) * 100);
+  const sell = Math.round(
+    Number(entry.suggested_price_40pct_egp ?? entry.supplier_suggested_price_egp ?? 0) * 100
+  );
+  const photo = cataloguePhoto(entry);
+  if (!entry.id || !entry.name || !Number.isFinite(unit) || unit <= 0) return null;
+  if (!Number.isFinite(sell) || sell <= 0 || !photo) return null;
+  const rank = Number(entry.popularity_rank ?? 500) || 500;
+  const idPart = String(entry.id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return priceCandidate({
+    id: `cp_msweq_${String(entry.id).replace(/[^a-zA-Z0-9]/g, "")}`,
+    at: nowIso(),
+    name: shorten(entry.name, 120),
+    category: String(entry.category ?? "منتجات"),
+    source: "msweq-catalogue" as const,
+    evidence: `كتالوج مسوّق #${entry.id} · ترتيب الأكثر طلبًا ${rank} · مخزون ${Number(entry.stock_units ?? 0)}`,
+    demandScore: Math.max(45, 100 - Math.min(50, rank)),
+    supplierName: "مسوّق (msweq.com)",
+    supplierStatus: "verified" as const,
+    supplierUnitEGPMinor: unit,
+    // مسوّق is a dropshipping supplier: its base price already covers the supplier side of delivery,
+    // so our own courier, COD and packaging fees are not stacked on top of it again.
+    inboundShippingEGPMinor: 0,
+    packagingEGPMinor: 0,
+    courierFeeEGPMinor: 0,
+    courierReturnFeeEGPMinor: 0,
+    codFeeBp: 0,
+    returnRateBp: 2000,
+    adCostPerDeliveredEGPMinor: DEFAULTS.adCostPerDeliveredEGPMinor,
+    sellPriceEGPMinor: sell,
+    landedCostEGPMinor: 0,
+    netPerDeliveredEGPMinor: 0,
+    marginBp: 0,
+    breakevenCpaEGPMinor: 0,
+    verdict: "test" as const,
+    numbersAreAssumptions: false,
+    supplierImages: [photo],
+    slugOverride: `msweq-${idPart}`.slice(0, 80),
+    note: entry.product_url ? `صفحة المورد: ${entry.product_url}` : "من كتالوج مسوّق",
+  });
+}
+export async function readCatalogue(): Promise<{
+  products: CatalogueProduct[];
+  importedAt: string;
+  source: string;
+}> {
+  const doc = await getDoc<Record<string, unknown>>(CATALOGUE, CATALOGUE_ID).catch(() => null);
+  const products = Array.isArray(doc?.products) ? (doc?.products as CatalogueProduct[]) : [];
+  return {
+    products,
+    importedAt: String(doc?.importedAt ?? ""),
+    source: String(doc?.source ?? ""),
+  };
+}
+async function readCatalogueCandidates(): Promise<{ items: CompanyProduct[]; note: string }> {
+  const doc = await readCatalogue();
+  const inStock = doc.products.filter((entry) => Number(entry.stock_units ?? 0) > 0);
+  const items = inStock
+    .map((entry) => catalogueCandidate(entry))
+    .filter((item): item is CompanyProduct => Boolean(item))
+    .sort((a, b) => (b.demandScore ?? 0) - (a.demandScore ?? 0));
+  return {
+    items,
+    note:
+      doc.products.length === 0
+        ? "مفيش كتالوج مسوّق مستورد"
+        : `${items.length} منتج متاح من كتالوج مسوّق (مستورد ${doc.importedAt || "—"})`,
+  };
+}
+export async function importCatalogue(
+  products: CatalogueProduct[],
+  source: string
+): Promise<{ ok: boolean; count: number; usable: number; importedAt: string }> {
+  const clean = products
+    .map((entry) => ({ ...entry, id: String(entry.id ?? "").trim() }))
+    .filter((entry) => entry.id && entry.name)
+    .slice(0, 800);
+  const usable = clean.filter((entry) => catalogueCandidate(entry)).length;
+  const importedAt = nowIso();
+  await setDoc(CATALOGUE, CATALOGUE_ID, {
+    id: CATALOGUE_ID,
+    source: shorten(source, 200),
+    count: clean.length,
+    usable,
+    products: clean,
+    importedAt,
+  } as unknown as Record<string, unknown>);
+  return { ok: true, count: clean.length, usable, importedAt };
+}
+export interface CataloguePublishResult {
+  catalogueId: string;
+  ok: boolean;
+  slug: string;
+  note: string;
+  title: string;
+  priceEGPMinor: number;
+  marginPct: number;
+  cover: string;
+}
+export async function publishFromCatalogue(input: {
+  ids?: string[];
+  limit?: number;
+}): Promise<CataloguePublishResult[]> {
+  const doc = await readCatalogue();
+  const wanted = (input.ids ?? []).map((id) => String(id));
+  const pool = wanted.length > 0 ? doc.products.filter((entry) => wanted.includes(String(entry.id))) : doc.products;
+  const picked = pool
+    .map((entry) => catalogueCandidate(entry))
+    .filter((item): item is CompanyProduct => Boolean(item))
+    .sort((a, b) => (b.demandScore ?? 0) - (a.demandScore ?? 0))
+    .slice(0, Math.max(1, Math.min(10, input.limit ?? 3)));
+  const out: CataloguePublishResult[] = [];
+  for (const candidate of picked) {
+    const priced = priceCandidate(candidate);
+    const photo = (priced.supplierImages ?? [])[0] ?? "";
+    const listing: Listing = {
+      title: shorten(priced.name, 120),
+      description: shorten(
+        `${priced.name} — منتج ${priced.category} بسعر ${formatEGP(priced.sellPriceEGPMinor)}. الدفع بتحويل إنستاباي أو بنكي، والشحن بعد تأكيد التحويل.`,
+        900
+      ),
+      bullets: [
+        `منتج ${priced.category} من كتالوج المورد`,
+        `السعر ${formatEGP(priced.sellPriceEGPMinor)}`,
+        "الدفع بتحويل إنستاباي أو بنكي، والشحن بعد تأكيد التحويل",
+      ].map((line) => shorten(line, 160)),
+      images: [photo],
+      imageKind: "supplier_photo",
+      coverVerified: true,
+      priceEGPMinor: priced.sellPriceEGPMinor,
+      creativeSource: "template",
+      adCopy: [shorten(`${priced.name} — ${formatEGP(priced.sellPriceEGPMinor)}`, 200)],
+    };
+    const ready: CompanyProduct = {
+      ...priced,
+      listing,
+      verdict: priced.marginBp >= 2500 ? "go" : "test",
+    };
+    await setDoc(PRODUCTS, ready.id, ready as unknown as Record<string, unknown>);
+    const written = await writeCatalogueEntry(ready);
+    out.push({
+      catalogueId: String(ready.id).replace(/^cp_msweq_/, ""),
+      ok: written.ok,
+      slug: written.slug,
+      note: written.note,
+      title: listing.title,
+      priceEGPMinor: listing.priceEGPMinor,
+      marginPct: Number(((priced.marginBp ?? 0) / 100).toFixed(1)),
+      cover: photo,
+    });
+  }
+  return out;
+}
 function isTestOrder(order: Record<string, unknown>): boolean {
   // Test orders, owner orders and self-test flows are not demand. They must never steer product choice.
   if (order.isTest === true || order.testFlow === true || order.ownerOrder === true) return true;
@@ -545,8 +720,15 @@ async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: stri
     return { images: [], cover: "", note: "COMPANY_AMUN_CREATIVE is off." };
   }
   const supplierImages = (product.supplierImages ?? []).map(String).filter(Boolean);
-  if (supplierImages.length >= 4) {
-    return { images: supplierImages.slice(0, 4), cover: supplierImages[0], note: "صور من كتالوج المورد", verified: true };
+  if (supplierImages.length >= 1) {
+    // A real photo of the product from the supplier catalogue is the best cover there is:
+    // one is enough, and it never needs generated art next to it.
+    return {
+      images: supplierImages.slice(0, 4),
+      cover: supplierImages[0],
+      note: `صورة المورد الحقيقية (${supplierImages.length})`,
+      verified: true,
+    };
   }
   const base =
     String(process.env.AMUN_FACTORY_URL ?? "").trim().replace(/\/+$/, "") || "https://amun-1.onrender.com";
@@ -595,6 +777,7 @@ async function amunCreative(product: CompanyProduct): Promise<{ images: string[]
   let last: { images: string[]; cover: string; note: string; verified?: boolean } = { images: [], cover: "", note: "AMUN was not called." };
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     last = await amunCreativeOnce(product);
+    if (last.verified === true && last.images.length >= 1) return last;
     if (last.images.length >= 4) return last;
     if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 5000));
   }
@@ -692,7 +875,14 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   const radar = await readRadarCandidates();
   const own = await readOwnOrderSignals();
   const seeds = seedCandidates();
-  const pool = [...radar.items, ...seeds];
+  const cataloguePool = await readCatalogueCandidates().catch(() => ({ items: [] as CompanyProduct[], note: "الكتالوج مش متاح" }));
+  const pool = [...cataloguePool.items, ...radar.items, ...seeds];
+  step(
+    "scout",
+    "msweq-catalogue",
+    cataloguePool.items.length > 0 ? "ok" : "skipped",
+    cataloguePool.note
+  );
   if (radar.items.length > 0) {
     step("scout", "toot-radar", "ok", `${radar.items.length} إشارة من توت رادار`);
   } else {
@@ -720,7 +910,10 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   const candidates = fresh.length > 0 ? fresh : pool;
   const priced = candidates.map((candidate) => priceCandidate(candidate));
   const goReady = priced.filter((candidate) => candidate.verdict === "go");
-  const chosen = (goReady.length > 0 ? goReady : priced).sort(
+  const catalogueGo = goReady.filter((candidate) => candidate.source === "msweq-catalogue");
+  // A real catalogue product with a real supplier photo beats a guessed product with generated art.
+  const choicePool = catalogueGo.length > 0 ? catalogueGo : goReady.length > 0 ? goReady : priced;
+  const chosen = choicePool.sort(
     (a, b) => (b.demandScore ?? 0) - (a.demandScore ?? 0) || b.marginBp - a.marginBp
   )[0];
   if (!chosen) {
@@ -1266,7 +1459,9 @@ export async function writeCatalogueEntry(
   if (!listing) return { ok: false, id: "", slug: "", note: "مفيش صفحة بيع بعد" };
   const cover = listing.images[0] ?? "";
   const previews = listing.images.slice(1, 4);
-  if (!cover || previews.length < 3) {
+  const coverVerified = listing.coverVerified === true;
+  // A verified supplier photo needs no previews: one real photo of the product is the cover.
+  if (!cover || (!coverVerified && previews.length < 3)) {
     return {
       ok: false,
       id: "",
@@ -1276,7 +1471,9 @@ export async function writeCatalogueEntry(
   }
   const now = nowIso();
   const id = `cp_${product.id}`.slice(0, 60);
-  const slug = `${slugifyTitle(product.name)}-${String(product.id).replace(/[^a-z0-9]/gi, "").slice(-4).toLowerCase()}`;
+  const slug = product.slugOverride
+    ? slugifyTitle(product.slugOverride).slice(0, 80)
+    : `${slugifyTitle(product.name)}-${String(product.id).replace(/[^a-z0-9]/gi, "").slice(-4).toLowerCase()}`;
   const existing = await getDoc<Record<string, unknown>>("products", id).catch(() => null);
   const doc = {
     id,
@@ -1316,7 +1513,6 @@ export async function writeCatalogueEntry(
     updatedAt: now,
   };
   await setDoc("products", id, doc);
-  const coverVerified = listing.coverVerified === true;
   if (product.verdict === "go" && !coverVerified) {
     await setDoc("products", id, { ...doc, status: "ready" });
     return {
@@ -1662,7 +1858,59 @@ export function mountCompany(app: Express): void {
     sendError(res, err);
   }
 });
-app.post("/api/company/run", requireOwnerOrKey, async (_req: Request, res: Response) => {
+app.post("/api/company/catalogue/import", requireOwnerOrKey, async (req: Request, res: Response) => {
+    try {
+      const products = Array.isArray(req.body?.products) ? (req.body.products as CatalogueProduct[]) : [];
+      if (products.length === 0) {
+        res.status(400).json({ error: "محتاج قائمة products." });
+        return;
+      }
+      const result = await importCatalogue(products, String(req.body?.source ?? "msweq"));
+      res.json(result);
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app.get("/api/company/catalogue", requireOwnerOrKey, async (_req: Request, res: Response) => {
+    try {
+      const doc = await readCatalogue();
+      const candidates = doc.products
+        .filter((entry) => Number(entry.stock_units ?? 0) > 0)
+        .map((entry) => catalogueCandidate(entry))
+        .filter((item): item is CompanyProduct => Boolean(item))
+        .sort((a, b) => (b.demandScore ?? 0) - (a.demandScore ?? 0));
+      res.json({
+        ok: true,
+        count: doc.products.length,
+        usable: candidates.length,
+        importedAt: doc.importedAt,
+        source: doc.source,
+        top: candidates.slice(0, 10).map((item) => ({
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          costEGP: formatEGP(item.supplierUnitEGPMinor),
+          sellEGP: formatEGP(item.sellPriceEGPMinor),
+          marginPct: Number(((item.marginBp ?? 0) / 100).toFixed(1)),
+          verdict: item.verdict,
+          cover: (item.supplierImages ?? [])[0] ?? "",
+        })),
+      });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app.post("/api/company/catalogue/publish", requireOwnerOrKey, async (req: Request, res: Response) => {
+    try {
+      const ids = Array.isArray(req.body?.ids) ? (req.body.ids as unknown[]).map(String) : [];
+      const limit = Number(req.body?.limit ?? 3);
+      const published = await publishFromCatalogue({ ids, limit });
+      res.json({ ok: true, count: published.length, published });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app.post("/api/company/run", requireOwnerOrKey, async (_req: Request, res: Response) => {
     try {
       const run = await safePass("manual");
       res.json({ ok: true, run });
