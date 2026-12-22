@@ -762,10 +762,27 @@ async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: stri
     const found = Array.from(new Set(collectImageUrls(body)));
     const lastError = String(body.lastError ?? "");
     const images = [...supplierImages, ...found].filter(Boolean).slice(0, 4);
+    // A generated cover only counts as verified when AMUN itself says the subject check passed.
+    // Anything else (no verdict field, a false verdict, a rejected subject) stays unverified and cannot publish.
+    const verdictFields = ["verified", "subjectVerified", "coverVerified", "subjectMatch", "visionPassed"];
+    const verdictField = verdictFields.find((field) => body[field] === true) ?? "";
+    const vision = asRecord(body.visionCheck ?? body.subjectCheck ?? body.coverCheck);
+    const visionPassed = verdictField !== "" || vision.ok === true || vision.passed === true || vision.match === true;
+    const keys = Object.keys(body).slice(0, 12).join(",");
     return {
       images,
       cover: images[0] ?? "",
-      note: images.length > 0 ? `صور آمون: ${images.length} (${String(body.elapsedMs ?? "?")}ms)` : `AMUN cover route answered without an image URL${lastError ? `: ${lastError}` : "."}`,
+      verified: supplierImages.length > 0 ? true : visionPassed,
+      note:
+        images.length > 0
+          ? `صور آمون: ${images.length} (${String(body.elapsedMs ?? "?")}ms) · ${
+              supplierImages.length > 0
+                ? "صورة المورد"
+                : visionPassed
+                  ? `فحص الموضوع عدّى (${verdictField || "visionCheck"})`
+                  : `فحص الموضوع مش مؤكد — مش هينشر · حقول آمون: ${keys || "لا شيء"}`
+            }`
+          : `AMUN cover route answered without an image URL${lastError ? `: ${lastError}` : "."}`,
     };
   } catch (err) {
     return { images: supplierImages, cover: supplierImages[0] ?? "", note: `AMUN unreachable: ${(err as Error).message}` };
