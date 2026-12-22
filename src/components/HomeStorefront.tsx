@@ -74,25 +74,24 @@ const CATEGORIES: Array<{
 
 const HERO_SLIDES = [
   {
-    arTitle: "مكتبة المنتجات الرقمية الفاخرة",
-    enTitle: "Curated Digital Products Atelier",
+    arTitle: "ملابس بيت وأطقم بأسعار واضحة",
+    enTitle: "Clothing at Honest Prices",
     arSub:
-      "كتب وقوالب وحزم سوشيال وكورسات عربية وإنجليزية مصممة بدقة وجاهزة للاستخدام الفوري.",
+      "قمصان نوم وبيجامات وأطقم رجالية من كتالوج حقيقي، توصيل لكل مصر والدفع للمندوب عند الاستلام.",
     enSub:
-      "Arabic and English e-books, templates, social packs, and courses crafted for immediate use.",
+      "Nightwear, pyjamas and men's sets from a real supplier catalogue. Delivered across Egypt, paid to the courier on delivery.",
   },
   {
-    arTitle: "أدوات وقوالب تختصر وقتك",
-    enTitle: "Templates Built for Clarity",
-    arSub: "هيكلة احترافية للمشاريع والمحتوى والعلامات التجارية في مصر والخليج.",
-    enSub:
-      "Structured systems for projects, content, and brands across Egypt and the Gulf.",
+    arTitle: "صور المنتج زي ما هي",
+    enTitle: "The Real Product Photo",
+    arSub: "بنتعامل مع مورد بكتالوج وصور حقيقية، والمقاس بنأكده معاك بالتليفون قبل الشحن.",
+    enSub: "We work from a real supplier catalogue, and we confirm your size by phone before shipping.",
   },
   {
-    arTitle: "إصدارات موثّقة بترخيص واضح",
-    enTitle: "Licensed Digital Editions",
-    arSub: "ملفات PDF وZIP مصممة بعناية مع تسليم رقمي محمي.",
-    enSub: "Carefully formatted PDF and ZIP editions with protected digital delivery.",
+    arTitle: "تدفع لما يوصلك",
+    enTitle: "Pay When It Arrives",
+    arSub: "الدفع كاش للمندوب عند الاستلام، والشحن حسب المحافظة من ٩٥ لـ ١٠٥ جنيه.",
+    enSub: "Cash to the courier on delivery. Shipping by governorate, 95 to 105 EGP.",
   },
 ];
 
@@ -150,11 +149,11 @@ export function HomeStorefront({
   });
 
   const trustItems = [
-    { icon: Zap, ar: "تسليم فوري", en: "Instant Delivery" },
-    { icon: ShieldCheck, ar: "دفع آمن", en: "Secure Payment" },
-    { icon: RefreshCcw, ar: "ضمان استرداد", en: "Refund Policy" },
+    { icon: Zap, ar: "توصيل ٢-٣ أيام", en: "2-3 Day Delivery" },
+    { icon: ShieldCheck, ar: "الدفع عند الاستلام", en: "Cash on Delivery" },
+    { icon: RefreshCcw, ar: "تأكيد المقاس بالتليفون", en: "Size Confirmed by Phone" },
     { icon: Headphones, ar: "دعم بالعربي", en: "Arabic Support" },
-    { icon: FileCheck2, ar: "ترخيص واضح", en: "Clear License" },
+    { icon: FileCheck2, ar: "توصيل لكل مصر", en: "Delivery Across Egypt" },
   ];
 
   return (
@@ -164,7 +163,7 @@ export function HomeStorefront({
         <div className="relative aspect-[4/5] w-full md:aspect-[16/9] md:max-h-[640px]">
           <img
             src={HERO_IMAGE}
-            alt={lang === "ar" ? "استوديو مداد للمنتجات الرقمية" : "MIDAD Digital Atelier"}
+            alt={lang === "ar" ? "متجر مداد للملابس" : "MIDAD clothing store"}
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover"
           />
@@ -217,15 +216,15 @@ export function HomeStorefront({
               <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2.5 text-[12px] text-[#C9C3B6]">
                 <div className="inline-flex items-center gap-2">
                   <Zap className="h-[18px] w-[18px] text-[#D4AF37] shrink-0" />
-                  <span>{lang === "ar" ? "تسليم رقمي فوري" : "Instant Delivery"}</span>
+                  <span>{lang === "ar" ? "توصيل ٢-٣ أيام" : "2-3 day delivery"}</span>
                 </div>
                 <div className="inline-flex items-center gap-2">
                   <Layers className="h-[18px] w-[18px] text-[#D4AF37] shrink-0" />
-                  <span>{lang === "ar" ? "عربي وإنجليزي" : "Arabic & English"}</span>
+                  <span>{lang === "ar" ? "الدفع عند الاستلام" : "Cash on delivery"}</span>
                 </div>
                 <div className="inline-flex items-center gap-2">
                   <CreditCard className="h-[18px] w-[18px] text-[#D4AF37] shrink-0" />
-                  <span>{lang === "ar" ? "إنستاباي ومحافظ" : "InstaPay & Wallets"}</span>
+                  <span>{lang === "ar" ? "شحن حسب المحافظة" : "Shipping by governorate"}</span>
                 </div>
               </div>
             </div>
@@ -401,8 +400,8 @@ export function HomeStorefront({
             </h2>
             <p className="mt-3 text-[14px] leading-[1.8] text-[#C9C3B6]">
               {lang === "ar"
-                ? "نصمم قوالب ومنتجات رقمية وأدلة عمل مخصصة لهوية علامتك التجارية باللغة العربية والإنجليزية. جاهزة للتوزيع الداخلي أو البيع لعملائك وفق ترخيص واضح."
-                : "We craft custom digital products, templates, and brand playbooks tailored to your identity in Arabic and English, ready for internal teams or client distribution."}
+                ? "عندنا طلبات بالجملة وأطقم كاملة للمحلات والفنادق والمناسبات، بأسعار ومواعيد تسليم متفق عليها قبل الشحن."
+                : "Bulk orders and full sets for shops, hotels and occasions, with prices and delivery dates agreed before shipping."}
             </p>
             <div className="mt-6">
               <button
