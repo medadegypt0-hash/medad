@@ -768,17 +768,12 @@ async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: stri
       ? (body.previewImages as unknown[]).map(String).filter((url) => /^https?:\/\//i.test(url))
       : found.filter((url) => url !== amunCover);
     const images = [...supplierImages, amunCover, ...previews].filter(Boolean).slice(0, 4);
-    // No verdict field exists on AMUN's cover route yet. Until it ships subjectCheck, a generated cover
-    // counts only on the conservative rule: the call succeeded, it named a cover, and it did not just echo
-    // back an image we supplied. Anything else stays unverified and cannot publish.
-    const suppliedPath =
-      body.providedImage === true ||
-      body.suppliedImage === true ||
-      String(body.source ?? "").toLowerCase().includes("supplied");
+    // AMUN's cover route reports its own subject verdict on every response: passed, rejected or unavailable.
+    // A generated cover publishes only on "passed" with a real cover URL; rejected falls back to the supplier
+    // photo, unavailable means nothing was verified, and both mean no verified cover.
     const subjectCheck = String(body.subjectCheck ?? "").toLowerCase();
-    const conservativePass = body.ok === true && amunCover !== "" && !suppliedPath;
-    const verified =
-      supplierImages.length > 0 ? true : subjectCheck !== "" ? subjectCheck === "passed" : conservativePass;
+    const subjectLabel = String(body.subjectLabel ?? "");
+    const verified = supplierImages.length > 0 ? true : subjectCheck === "passed" && amunCover !== "";
     return {
       images,
       cover: supplierImages[0] ?? (verified ? amunCover : ""),
@@ -788,11 +783,9 @@ async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: stri
           ? `صور آمون: ${images.length} (${String(body.elapsedMs ?? "?")}ms) · ${
               supplierImages.length > 0
                 ? "صورة المورد"
-                : subjectCheck !== ""
-                  ? `subjectCheck=${subjectCheck}`
-                  : verified
-                    ? "غلاف آمون مؤكد بالشرط المتحفظ (ok + coverImageUrl)"
-                    : `غلاف آمون مش مؤكد — مش هينشر${lastError ? ` · ${lastError}` : ""}`
+                : subjectCheck === "passed"
+                  ? `فحص الموضوع عدّى${subjectLabel ? ` (${subjectLabel})` : ""}`
+                  : `فحص الموضوع: ${subjectCheck || "غير موجود"} — مش هينشر${lastError ? ` · ${lastError}` : ""}`
             }`
           : `AMUN cover route answered without an image URL${lastError ? `: ${lastError}` : "."}`,
     };
