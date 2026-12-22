@@ -549,11 +549,16 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  }
 
  const decisions = await listCollection (DECISIONS, 100);
- // Count every run today that produced a product draft, whatever it ended up as. A server
- // restart must not buy another draft: the free instance reboots often, and each boot used
- // to leave another empty draft behind.
+ // Count only the drafts AMUN actually generated today. A run that failed at generate used
+ // to spend the whole day's quota, so the loop locked itself out until midnight. A restart
+ // still cannot buy another draft: only a finished generation counts.
  const draftsToday = decisions.filter(
- (d) => d.at && cairoDay(d.at) === todayKey() && d.productId
+ (d) =>
+ d.at &&
+ cairoDay(d.at) === todayKey() &&
+ d.productId &&
+ Array.isArray(d.steps) &&
+ d.steps.some((step) => step.step === "generate" && step.status === "ok")
  ).length;
  if (draftsToday >= maxDraftsPerDay()) {
  const idle: EngineDecision = {
