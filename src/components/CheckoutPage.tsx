@@ -12,7 +12,8 @@ import {
   createAnonOrderInFirestore,
   readPublicEditionFromFirestore,
 } from "../lib/clientFirestore";
-import { apiCheckDiscount, apiGetPublicEdition } from "../lib/api";
+import { apiCheckDiscount, apiCreateOrder, apiGetPublicEdition } from "../lib/api";
+import { GOVERNORATES, shippingFeeForGovernorate, shippingSummaryAr } from "../shared/shipping";
 import { compressReceiptImage } from "../lib/imageCompress";
 import type { PublicFirebaseConfig } from "../lib/firebase";
 
@@ -41,6 +42,8 @@ export function CheckoutPage({
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [email, setEmail] = useState("");
+  const [governorate, setGovernorate] = useState("");
+  const [governorateErr, setGovernorateErr] = useState<string | null>(null);
   const [nameErr, setNameErr] = useState<string | null>(null);
   const [contactErr, setContactErr] = useState<string | null>(null);
 
@@ -171,6 +174,10 @@ export function CheckoutPage({
     const okName = validateName(name);
     const okContact = validateContact(contact);
     if (!okName || !okContact) return;
+    if (!governorate) {
+      setGovernorateErr("اختر المحافظة لحساب الشحن.");
+      return;
+    }
     if (method !== "card" && !receiptUrl) {
       setSubmitError("ارفع صورة إيصال التحويل أولاً، وبعدها يتأكد الطلب ويتم التسليم.");
       return;
@@ -179,18 +186,21 @@ export function CheckoutPage({
     setSubmitting(true);
     const code = generateOrderCode();
     try {
-      await createAnonOrderInFirestore(firebaseCfg, {
+      const created = await apiCreateOrder({
         code,
-        edition,
+        editionSlug: edition.slug,
         customerName: name,
         customerContact: contact,
         customerEmail: email,
         customerPhone: contact,
+        governorate,
         paymentMethod: method,
         receiptUrl,
         discountCode: appliedDiscountCode || undefined,
-        discountAmountEGPMinor: appliedDiscountCode ? discountAmountMinor : 0,
       });
+      if (!created.ok) {
+        throw new Error(created.reason || "تعذر إنشاء الطلب.");
+      }
       onNavigate(`/p/${edition.slug}/done/${code}`);
     } catch (err) {
       setSubmitError(
@@ -224,7 +234,8 @@ export function CheckoutPage({
     );
   }
 
-  const totalMinor = edition.priceEGPMinor - (appliedDiscountCode ? discountAmountMinor : 0);
+  const shippingMinor = shippingFeeForGovernorate(governorate);
+  const totalMinor = edition.priceEGPMinor - (appliedDiscountCode ? discountAmountMinor : 0) + shippingMinor;
 
   return (
     <main className="mx-auto max-w-[1200px] px-5 py-8">
@@ -296,6 +307,31 @@ export function CheckoutPage({
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full rounded-[10px] border border-[rgba(255,255,255,0.08)] bg-[#131A28] px-4 py-2.5 text-[#F2EDE3] focus:border-[#D4AF37] focus:outline-none"
               />
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block font-ui text-[11px] text-[#C9C3B6]">
+                المحافظة (لحساب الشحن)
+              </span>
+              <select
+                value={governorate}
+                onChange={(e) => {
+                  setGovernorate(e.target.value);
+                  if (e.target.value) setGovernorateErr(null);
+                }}
+                className="w-full rounded-[10px] border border-[rgba(212,175,55,0.2)] bg-[#131A28] px-4 py-2.5 text-[#F2EDE3] focus:border-[#D4AF37] focus:outline-none"
+              >
+                <option value="">اختر المحافظة</option>
+                {GOVERNORATES.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              {governorateErr && <p className="mt-1 text-[11px] text-[#E8C766]">{governorateErr}</p>}
+              <p className="mt-1.5 text-[11px] text-[#8A93A5]">
+                الشحن بيتحسب حسب المحافظة ويُدفع للمندوب عند الاستلام: {shippingSummaryAr()}
+              </p>
             </label>
 
             <p className="text-[12px] text-[#8A93A5]">
@@ -574,6 +610,12 @@ export function CheckoutPage({
                   </span>
                 </div>
               )}
+              <div className="flex justify-between text-[#C9C3B6]">
+                <span>الشحن {governorate ? `(${governorate})` : "(حسب المحافظة)"}</span>
+                <span className="tabular-nums">
+                  {governorate ? `${formatMinor(shippingMinor, "EGP")} ج.م` : "—"}
+                </span>
+              </div>
               <div className="flex justify-between border-t border-[rgba(212,175,55,0.2)] pt-3">
                 <span className="font-semibold text-[#F2EDE3]">الإجمالي</span>
                 <span className="tabular-nums text-[20px] font-bold text-[#D4AF37]">
