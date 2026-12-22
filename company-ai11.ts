@@ -1094,11 +1094,12 @@ const BOSTA_STATES: Record<string, string> = {
   "47": "تعذّر التسليم",
 };
 export function slugifyTitle(input: string): string {
+  // Storefront slugs must be ASCII: editions/{slug} is validated by /^[a-z0-9-]{3,80}$/.
   const base = String(input || "")
     .toLowerCase()
-    .replace(/[^a-z0-9\u0600-\u06FF]+/g, "-")
+    .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  return base.slice(0, 48) || "company-product";
+  return base.slice(0, 48) || "product";
 }
 export interface DryRunResult {
   mode: "dry_run" | "live";
@@ -1255,7 +1256,7 @@ export async function writeCatalogueEntry(
     type: "digital",
     title: listing.title,
     titleEn: listing.title,
-    subtitle: `دفع عند الاستلام — ${formatEGP(listing.priceEGPMinor)}`,
+    subtitle: `تحويل بنكي أو إنستاباي — التسليم بعد تأكيد التحويل · ${formatEGP(listing.priceEGPMinor)}`,
     description: listing.description,
     descriptionEn: listing.description,
     language: "ar",
@@ -1276,6 +1277,8 @@ export async function writeCatalogueEntry(
       accentRule: true,
     },
     status: product.verdict === "go" ? "published" : "ready",
+    physical: true,
+    paymentFlow: "transfer_then_ship",
     priceEGPMinor: listing.priceEGPMinor,
     priceUSDMinor: 0,
     slug,
@@ -1293,7 +1296,7 @@ export async function writeCatalogueEntry(
       type: "digital",
       title: listing.title,
       titleEn: listing.title,
-      subtitle: `دفع عند الاستلام — ${formatEGP(listing.priceEGPMinor)}`,
+      subtitle: `تحويل بنكي أو إنستاباي — التسليم بعد تأكيد التحويل · ${formatEGP(listing.priceEGPMinor)}`,
       description: listing.description,
       priceEGPMinor: listing.priceEGPMinor,
       priceUSDMinor: 0,
@@ -1306,6 +1309,8 @@ export async function writeCatalogueEntry(
       downloadPath: "",
       fulfillment: "cod_dropship",
       status: "published",
+      physical: true,
+      paymentFlow: "transfer_then_ship",
       createdAt: now,
       updatedAt: now,
     });
@@ -1393,6 +1398,19 @@ export async function runSelfTest(probe = false): Promise<{ ok: boolean; passed:
     images >= 4 ? "pass" : "fail",
     images >= 4 ? `${images} صورة` : `${images} صورة فقط (محتاج غلاف + 3 معاينات)`
   );
+  if (newest && images >= 4 && newest.verdict === "go") {
+    const publish = await writeCatalogueEntry(newest).catch((err: Error) => ({
+      ok: false,
+      id: "",
+      slug: "",
+      note: err.message,
+    }));
+    add(
+      "storefront_publish",
+      publish.ok && /^[a-z0-9-]{3,80}$/.test(publish.slug) ? "pass" : "fail",
+      publish.ok ? `/p/${publish.slug}` : publish.note
+    );
+  }
   const testProduct: CompanyProduct = {
     ...fixture,
     verdict: "reject",
