@@ -71,6 +71,7 @@ export interface SocialQueueItem {
  productId: string;
  productTitle: string;
  platform: "facebook" | "instagram";
+ mediaUrl?: string;
  text: string;
  hashtags: string[];
  status: "awaiting_owner_approval" | "approved" | "rejected" | "published";
@@ -160,12 +161,17 @@ function maxDraftsPerDay(): number {
 }
 
 function engineKeyOk(req: Request): boolean {
- const expected = String(process.env.ENGINE_KEY ?? "").trim();
- if (!expected) return false;
- const provided = String(req.header("x-engine-key") ?? "").trim();
+ const matches = (expected: string, provided: string): boolean => {
  const a = Buffer.from(provided);
  const b = Buffer.from(expected);
- return a.length === b.length && crypto.timingSafeEqual(a, b);
+ return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+ };
+ const engineKey = String(process.env.ENGINE_KEY ?? "").trim();
+ if (engineKey && matches(engineKey, String(req.header("x-engine-key") ?? "").trim())) return true;
+ // AMUN reads this queue with the same shared secret it already uses to push products into
+ // MIDAD (AMUN_PUBLISH_KEY on both services), so no new variable has to be set anywhere.
+ const amunKey = String(process.env.AMUN_PUBLISH_KEY ?? "").trim();
+ return Boolean(amunKey) && matches(amunKey, String(req.header("x-amun-key") ?? "").trim());
 }
 
 function requireOwnerOrEngineKey(req: Request, res: Response, next: NextFunction): void {
@@ -184,6 +190,12 @@ function sendError(res: Response, err: unknown): void {
 
 function asRecord(value: unknown): Record<string, unknown> {
  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function coverOf(product: unknown): string {
+ const dc = (product as { designConfig?: Record<string, unknown> } | null)?.designConfig;
+ const value = dc?.coverImageUrl;
+ return typeof value === "string" ? value : "";
 }
 
 function shorten(text: string, max: number): string {
@@ -582,6 +594,7 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  let productId = "";
  let queueProduct: { title: string; subtitle?: string; description?: string; priceEGPMinor: number; features?: string[] } | null =
  null;
+ let queueCover = "";
  let status: EngineDecision["status"] = "queued";
 
  if (generated.ok) {
@@ -607,6 +620,7 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  await setDoc("products", draft.id, draft as unknown as Record<string, unknown>);
  productId = draft.id;
  queueProduct = draft;
+ queueCover = generated.product.coverImageUrl;
  status = "drafted";
  steps.push({
  step: "generate",
@@ -634,6 +648,7 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  const existing = await newestAmunProduct();
  if (existing) {
  queueProduct = existing;
+ queueCover = coverOf(existing);
  steps.push({
  step: "reuse",
  status: "ok",
@@ -659,6 +674,7 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  productId: productId,
  productTitle: queueProduct.title,
  platform: "facebook",
+ mediaUrl: queueCover,
  text: post.text,
  hashtags: post.hashtags,
  status: "awaiting_owner_approval",
