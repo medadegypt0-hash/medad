@@ -48,11 +48,13 @@ export function CheckoutPage({
   // Only methods the owner has actually published are offered; nothing is advertised blind.
   const hasInstapay = Boolean(settings.instapayHandle?.trim());
   const hasWallet = Boolean(settings.walletNumber?.trim());
+  const hasBank = Boolean(settings.bankNote?.trim());
   const hasCard = settings.cardEnabled === true;
-  const anyMethodAvailable = hasInstapay || hasWallet || hasCard;
+  const anyMethodAvailable = hasInstapay || hasWallet || hasBank || hasCard;
   const [method, setMethod] = useState<PaymentMethod>(
-    hasInstapay ? "instapay" : hasWallet ? "wallet" : "instapay"
+    hasInstapay ? "instapay" : hasWallet ? "wallet" : hasBank ? "bank" : "instapay"
   );
+  const isTransfer = method !== "card";
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const [receiptBytes, setReceiptBytes] = useState<number>(0);
   const [receiptErr, setReceiptErr] = useState<string | null>(null);
@@ -169,6 +171,10 @@ export function CheckoutPage({
     const okName = validateName(name);
     const okContact = validateContact(contact);
     if (!okName || !okContact) return;
+    if (method !== "card" && !receiptUrl) {
+      setSubmitError("ارفع صورة إيصال التحويل أولاً، وبعدها يتأكد الطلب ويتم التسليم.");
+      return;
+    }
 
     setSubmitting(true);
     const code = generateOrderCode();
@@ -304,7 +310,7 @@ export function CheckoutPage({
             </h2>
             {anyMethodAvailable && (
               <p className="text-[12px] text-[#8A93A5]">
-                التحويل عبر إنستاباي أو فودافون كاش يخضع للمراجعة اليدوية بعد رفع الإيصال.
+                التحويل عبر إنستاباي أو المحفظة أو الحساب البنكي: حوّل المبلغ، ارفع صورة الإيصال، ويتم التسليم بعد تأكيد التحويل.
               </p>
             )}
 
@@ -408,6 +414,53 @@ export function CheckoutPage({
             </label>
             )}
 
+            {/* Bank transfer */}
+            {hasBank && (
+            <label
+              className={`block cursor-pointer rounded-[12px] border p-4 transition-colors ${
+                method === "bank"
+                  ? "border-[#D4AF37] bg-[#131A28]"
+                  : "border-[rgba(255,255,255,0.08)] bg-[#0F1420]"
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <input
+                  type="radio"
+                  name="paymentMethod"
+                  checked={method === "bank"}
+                  onChange={() => setMethod("bank")}
+                  className="accent-[#D4AF37]"
+                />
+                <span className="font-ui text-[13px] font-semibold text-[#F2EDE3]">
+                  تحويل بنكي
+                </span>
+              </div>
+              {method === "bank" && (
+                <div className="mt-3 space-y-3 border-t border-[rgba(255,255,255,0.06)] pt-3">
+                  <div className="flex items-start justify-between gap-2 rounded-[8px] bg-[#070A12] px-3 py-2 text-[13px] leading-6">
+                    <span className="whitespace-pre-line text-[#D4AF37]">
+                      {settings.bankNote}
+                    </span>
+                    {settings.bankNote && (
+                      <button
+                        type="button"
+                        onClick={() => copyText("bank", settings.bankNote)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-[#C9C3B6] hover:text-[#D4AF37]"
+                      >
+                        {copiedKey === "bank" ? (
+                          <Check className="h-3.5 w-3.5 text-[#D4AF37]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedKey === "bank" ? "تم النسخ" : "نسخ"}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </label>
+            )}
+
             {/* Card: STRICTLY hidden from DOM until settings.cardEnabled === true */}
             {settings.cardEnabled === true && (
               <label
@@ -433,7 +486,7 @@ export function CheckoutPage({
             )}
 
             {/* Receipt upload (JPEG/PNG <= 350KB; SVG rejected) */}
-            {anyMethodAvailable && (method === "instapay" || method === "wallet") && (
+            {anyMethodAvailable && isTransfer && (
               <div className="pt-2">
                 <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-[rgba(212,175,55,0.3)] bg-[#070A12]/60 p-4 text-center text-[12px] text-[#C9C3B6] hover:border-[#D4AF37]">
                   <Upload className="h-4 w-4 text-[#D4AF37]" />
