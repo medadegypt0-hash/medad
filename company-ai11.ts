@@ -787,7 +787,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   });
   const amun = await amunCreative(product);
   const copyPrompt = [
-    "You are the creative lead of an Egyptian cash-on-delivery store. Arabic, Egyptian tone, no invented claims, no fake discounts.",
+    "You are the creative lead of an Egyptian online store that takes InstaPay or bank transfer and ships after the transfer is confirmed. Arabic, Egyptian tone, no invented claims, no fake discounts.",
     `Product: ${product.name}. Price: ${formatEGP(product.sellPriceEGPMinor)}. Buyer: ${audience.segment}.`,
     "Return 5 lines: title, one-paragraph description, then 3 short ad hooks. No emojis at the start of lines.",
   ].join("\n");
@@ -796,7 +796,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   const listing: Listing = {
     title: shorten(lines[0] ?? product.name, 120),
     description: shorten(
-      lines[1] ?? `${product.name} — منتج ${product.category} بسعر ${formatEGP(product.sellPriceEGPMinor)} مع دفع عند الاستلام.`,
+      lines[1] ?? `${product.name} — منتج ${product.category} بسعر ${formatEGP(product.sellPriceEGPMinor)} — الدفع بتحويل إنستاباي أو بنكي، والتسليم بعد تأكيد التحويل.`,
       900
     ),
     bullets: (lines.slice(2, 5).length > 0 ? lines.slice(2, 5) : audience.triggers).map((line) => shorten(line, 160)),
@@ -908,7 +908,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
         unitEGPMinor: product.supplierUnitEGPMinor,
         totalEGPMinor: poTotal,
         product: product.name,
-        terms: "دفع بعد التحصيل (COD) — يتأكد مع المورد قبل أول أمر",
+        terms: "تحصيل بعد تأكيد التحويل — يتأكد مع المورد قبل أول أمر",
         request: po.request,
         dryRun: true,
       },
