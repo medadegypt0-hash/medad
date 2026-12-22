@@ -580,14 +580,50 @@ app.post("/api/orders/:code/approve", requireOwner, async (req: Request, res: Re
     const token = createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60);
     const downloadUrl = `/api/download/${token}`;
     const ownerEmail = (req as Request & { owner?: { email: string } }).owner?.email || "owner";
-    const updated = await appendOrderTransition(
+    const edition = await getDoc<Edition & { physical?: boolean; fulfillment?: string }>(
+      "editions",
+      order.editionSlug
+    ).catch(() => null);
+    const physicalFlag =
+      edition?.physical === true ||
+      /cod|dropship|ship|physical/i.test(String(edition?.fulfillment ?? ""));
+    const paidAt = new Date().toISOString();
+    if (physicalFlag) {
+      const updated = await appendOrderTransition(
+        order,
+        "paid",
+        ownerEmail,
+        {
+          paidAt,
+          fulfillment: "supplier_order_pending",
+          fulfillmentStage: "awaiting_supplier_order",
+          deliveryKind: "physical",
+        },
+        "تم تأكيد التحويل — الطلب دخل التجهيز: طلب المورد ثم الشحن."
+      );
+      res.json({ ok: true, delivery: "fulfillment", order: updated, next: "supplier_order" });
+      return;
+    }
+    const paid = await appendOrderTransition(
       order,
       "paid",
       ownerEmail,
-      { paidAt: new Date().toISOString(), downloadUrl },
+      { paidAt, downloadUrl, deliveryKind: "digital" },
       "تم تأكيد الدفع وإصدار رابط تحميل لمدة 7 أيام."
     );
-    res.json({ ok: true, order: updated, downloadUrl });
+    const delivered = await appendOrderTransition(
+      paid,
+      "delivered",
+      ownerEmail,
+      { deliveredAt: new Date().toISOString() },
+      "تم التسليم تلقائيًا بعد تأكيد التحويل."
+    );
+    const baseUrl = (process.env.SITE_URL || process.env.APP_URL || "").replace(/\/+$/, "");
+    const fullLink = baseUrl ? `${baseUrl}${downloadUrl}` : downloadUrl;
+    const whatsappText = `أهلاً ${order.customerName}، تم تأكيد تحويلك لطلب ${order.code} — ${
+      order.items?.[0]?.title || order.editionSlug
+    }.\nرابط التحميل (صالح لمدة 7 أيام):\n${fullLink}`;
+    res.json({ ok: true, delivery: "download", order: delivered, downloadUrl, whatsappText });
   } catch (err) {
     logRouteFail("/api/orders/approve", 500, err instanceof Error ? err.message : "err");
     handleServerError(res, err);
