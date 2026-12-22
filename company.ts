@@ -1,4 +1,15 @@
 /**
- * The AI company layer: org, queue, landed cost, gates. Implementation in ./company-ai.ts.
+ * The AI company layer: org, queue, landed cost, catalogue, gates. Implementation in ./company-ai2.ts.
  */
-export { mountCompany, runCompanyPass, priceCandidate, formatEGP, isCompanyDue } from "./company-ai.ts";
+export {
+  mountCompany,
+  runCompanyPass,
+  priceCandidate,
+  formatEGP,
+  isCompanyDue,
+  runSelfTest,
+  writeCatalogueEntry,
+  bostaShipmentRequest,
+  supplierOrderRequest,
+  renderTrackingMessage,
+} from "./company-ai2.ts";
