@@ -53,6 +53,7 @@ import {
 } from "./server/firestore.ts";
 import { generateProductDraft } from "./server/gemini.ts";
 import { mountEngine } from "./server/engine.ts";
+import { mountCompany } from "./company.ts";
 
 // R1: Exit immediately with the exact message if FIRESTORE_DATABASE_ID is missing or empty.
 // Only explicit non-production --dev-preview boots the UI shell without a DB id; it NEVER
@@ -1460,6 +1461,7 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, 
 // ==================================================
 
 mountEngine(app);
+mountCompany(app);
 
 // ==================================================
 // Static / Vite SPA Hosting
