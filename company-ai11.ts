@@ -968,7 +968,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
     productId: product.id,
   });
   const audiencePrompt = [
-    "You are the demand lead of an Egyptian online store that takes InstaPay or bank transfer and ships after the transfer is confirmed.",
+    "You are the demand lead of an Egyptian clothing store that sells cash on delivery: the courier collects the product price plus shipping by governorate, and the customer confirms size by phone before shipping. Never mention transfers, wallets, download links, returns, exchanges or delivery times.",
     `Product: ${product.name} (${product.category}), selling at ${formatEGP(product.sellPriceEGPMinor)}.`,
     "Name the single buyer segment, 3 governorates to start, the price band, the buying trigger, and 2 channels.",
     "Answer in Arabic, 5 short lines, no invented statistics.",
@@ -1006,7 +1006,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   });
   const amun = await amunCreative(product);
   const copyPrompt = [
-    "You are the creative lead of an Egyptian online store that takes InstaPay or bank transfer and ships after the transfer is confirmed. Arabic, Egyptian tone, no invented claims, no fake discounts.",
+    "You are the creative lead of an Egyptian clothing store that sells cash on delivery: the courier collects the product price plus shipping by governorate. Arabic, Egyptian tone, no invented claims, no fake discounts. Never mention transfers, wallets, download links, returns, exchanges, delivery times or warranties.",
     `Product: ${product.name}. Price: ${formatEGP(product.sellPriceEGPMinor)}. Buyer: ${audience.segment}.`,
     "Return 5 lines: title, one-paragraph description, then 3 short ad hooks. No emojis at the start of lines.",
   ].join("\n");
