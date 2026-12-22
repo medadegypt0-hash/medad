@@ -583,7 +583,7 @@ export async function publishFromCatalogue(input: {
     const listing: Listing = {
       title: shorten(priced.name, 120),
       description: shorten(
-        `${priced.name} — منتج ${priced.category} بسعر ${formatEGP(priced.sellPriceEGPMinor)}. الدفع بتحويل إنستاباي أو بنكي، والشحن بعد تأكيد التحويل.`,
+        `${priced.name} — منتج ${priced.category} بسعر ${formatEGP(priced.sellPriceEGPMinor)}. الدفع كاش للمندوب عند الاستلام، والشحن حسب المحافظة بيتضاف على سعر المنتج.`,
         900
       ),
       bullets: [
@@ -1015,7 +1015,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   const listing: Listing = {
     title: shorten(lines[0] ?? product.name, 120),
     description: shorten(
-      lines[1] ?? `${product.name} — منتج ${product.category} بسعر ${formatEGP(product.sellPriceEGPMinor)} — الدفع بتحويل إنستاباي أو بنكي، والتسليم بعد تأكيد التحويل.`,
+      lines[1] ?? `${product.name} — منتج ${product.category} بسعر ${formatEGP(product.sellPriceEGPMinor)} — الدفع كاش للمندوب عند الاستلام، والشحن حسب المحافظة بيتضاف على سعر المنتج.`,
       900
     ),
     bullets: (lines.slice(2, 5).length > 0 ? lines.slice(2, 5) : audience.triggers).map((line) => shorten(line, 160)),
@@ -1128,7 +1128,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
         unitEGPMinor: product.supplierUnitEGPMinor,
         totalEGPMinor: poTotal,
         product: product.name,
-        terms: "تحصيل بعد تأكيد التحويل — يتأكد مع المورد قبل أول أمر",
+        terms: "تحصيل كاش عند الاستلام — يتأكد مع المورد قبل أول أمر",
         request: po.request,
         dryRun: true,
       },
@@ -1480,7 +1480,7 @@ export async function writeCatalogueEntry(
     type: "digital",
     title: listing.title,
     titleEn: listing.title,
-    subtitle: `تحويل بنكي أو إنستاباي — التسليم بعد تأكيد التحويل · ${formatEGP(listing.priceEGPMinor)}`,
+    subtitle: `الدفع عند الاستلام — التوصيل من ٢ لـ ٣ أيام · ${formatEGP(listing.priceEGPMinor)}`,
     description: listing.description,
     descriptionEn: listing.description,
     language: "ar",
@@ -1529,7 +1529,7 @@ export async function writeCatalogueEntry(
       type: "digital",
       title: listing.title,
       titleEn: listing.title,
-      subtitle: `تحويل بنكي أو إنستاباي — التسليم بعد تأكيد التحويل · ${formatEGP(listing.priceEGPMinor)}`,
+      subtitle: `الدفع عند الاستلام — التوصيل من ٢ لـ ٣ أيام · ${formatEGP(listing.priceEGPMinor)}`,
       description: listing.description,
       priceEGPMinor: listing.priceEGPMinor,
       priceUSDMinor: 0,
