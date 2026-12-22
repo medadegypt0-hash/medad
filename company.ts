@@ -1,9 +1,9 @@
 /**
  * The AI company layer: org, queue, landed cost, catalogue, gates.
- * Implementation in ./company-ai9.ts; the machine queue lives in ./company-queue.ts.
+ * Implementation in ./company-ai10.ts; the machine queue lives in ./company-queue.ts.
  */
 import type { Express } from "express";
-import { mountCompany as mountCompanyBase } from "./company-ai9.ts";
+import { mountCompany as mountCompanyBase } from "./company-ai10.ts";
 import { mountCompanyQueue } from "./company-queue.ts";
 
 export {
@@ -16,7 +16,7 @@ export {
   bostaShipmentRequest,
   supplierOrderRequest,
   renderTrackingMessage,
-} from "./company-ai9.ts";
+} from "./company-ai10.ts";
 
 /**
  * AMUN runs on a free instance that sleeps when idle, and a sleeping AMUN answers the
