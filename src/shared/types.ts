@@ -23,7 +23,7 @@ export type OrderStatus =
   | "rejected"
   | "refunded";
 
-export type PaymentMethod = "instapay" | "wallet" | "card" | "bank";
+export type PaymentMethod = "instapay" | "wallet" | "card" | "bank" | "cod";
 
 export interface ContentChapterItem {
   title: string;
