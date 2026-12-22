@@ -183,6 +183,34 @@ export async function apiPublishProduct(
 // Prompt 2: Discounts, Orders, Assistant & Copilot
 // ==================================================
 
+export async function apiCreateOrder(input: {
+  code: string;
+  editionSlug: string;
+  customerName: string;
+  customerContact: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  governorate: string;
+  paymentMethod: string;
+  receiptUrl?: string | null;
+  discountCode?: string;
+}): Promise<{ ok: boolean; totalEGPMinor?: number; shippingEGPMinor?: number; reason?: string }> {
+  const res = await fetchWithTimeout("/api/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    return { ok: false, reason: String(data.reason || `تعذر إنشاء الطلب (${res.status}).`) };
+  }
+  return {
+    ok: true,
+    totalEGPMinor: typeof data.totalEGPMinor === "number" ? data.totalEGPMinor : undefined,
+    shippingEGPMinor: typeof data.shippingEGPMinor === "number" ? data.shippingEGPMinor : undefined,
+  };
+}
+
 export async function apiCheckDiscount(code: string, editionSlug: string) {
   const res = await fetchWithTimeout("/api/discount/check", {
     method: "POST",
