@@ -53,7 +53,8 @@ export function CheckoutPage({
   const hasWallet = Boolean(settings.walletNumber?.trim());
   const hasBank = Boolean(settings.bankNote?.trim());
   const hasCard = settings.cardEnabled === true;
-  const anyMethodAvailable = hasInstapay || hasWallet || hasBank || hasCard;
+  // Cash on delivery is the only payment flow: the courier collects product price plus shipping.
+  const anyMethodAvailable = true;
   const [method, setMethod] = useState<PaymentMethod>(
     hasInstapay ? "instapay" : hasWallet ? "wallet" : hasBank ? "bank" : "instapay"
   );
@@ -178,10 +179,6 @@ export function CheckoutPage({
       setGovernorateErr("اختر المحافظة لحساب الشحن.");
       return;
     }
-    if (method !== "card" && !receiptUrl) {
-      setSubmitError("ارفع صورة إيصال التحويل أولاً، وبعدها يتأكد الطلب ويتم التسليم.");
-      return;
-    }
 
     setSubmitting(true);
     const code = generateOrderCode();
@@ -194,8 +191,8 @@ export function CheckoutPage({
         customerEmail: email,
         customerPhone: contact,
         governorate,
-        paymentMethod: method,
-        receiptUrl,
+        paymentMethod: "cod",
+        receiptUrl: undefined,
         discountCode: appliedDiscountCode || undefined,
       });
       if (!created.ok) {
@@ -335,215 +332,25 @@ export function CheckoutPage({
             </label>
 
             <p className="text-[12px] text-[#8A93A5]">
-              يُرسل رابط التحميل إلى الرقم المسجّل أعلاه بعد تأكيد الدفع من المالك.
+              بنتصل بك على الرقم ده لتأكيد المقاس والعنوان قبل الشحن.
             </p>
           </section>
 
-          {/* Panel 2 — الدفع */}
-          <section className="midad-card space-y-4 p-6">
+          {/* Panel 2 — الدفع عند الاستلام */}
+          <section className="midad-card space-y-3 p-6">
             <h2 className="font-display text-[20px] font-bold text-[#F2EDE3]">
-              2. الدفع
+              2. الدفع عند الاستلام
             </h2>
-            {anyMethodAvailable && (
-              <p className="text-[12px] text-[#8A93A5]">
-                التحويل عبر إنستاباي أو المحفظة أو الحساب البنكي: حوّل المبلغ، ارفع صورة الإيصال، ويتم التسليم بعد تأكيد التحويل.
-              </p>
-            )}
-
-            {!anyMethodAvailable && (
-              <div className="rounded-[10px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 py-3 text-[13px] text-[#E8C766]">
-                الدفع غير مُفعّل على هذا المتجر حالياً. تواصل معنا لإتمام الطلب.
-              </div>
-            )}
-
-            {/* InstaPay */}
-            {hasInstapay && (
-              <label
-              className={`block cursor-pointer rounded-[12px] border p-4 transition-colors ${
-                method === "instapay"
-                  ? "border-[#D4AF37] bg-[#131A28]"
-                  : "border-[rgba(255,255,255,0.08)] bg-[#0F1420]"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  checked={method === "instapay"}
-                  onChange={() => setMethod("instapay")}
-                  className="accent-[#D4AF37]"
-                />
-                <span className="font-ui text-[13px] font-semibold text-[#F2EDE3]">
-                  إنستاباي
-                </span>
-              </div>
-              {method === "instapay" && (
-                <div className="mt-3 space-y-3 border-t border-[rgba(255,255,255,0.06)] pt-3">
-                  <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[#070A12] px-3 py-2 text-[13px]">
-                    <span className="text-[#D4AF37] tabular-nums">
-                      {settings.instapayHandle}
-                    </span>
-                    {settings.instapayHandle && (
-                      <button
-                        type="button"
-                        onClick={() => copyText("instapay", settings.instapayHandle)}
-                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#C9C3B6] hover:text-[#D4AF37]"
-                      >
-                        {copiedKey === "instapay" ? (
-                          <Check className="h-3.5 w-3.5 text-[#D4AF37]" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        <span>{copiedKey === "instapay" ? "تم النسخ" : "نسخ"}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-              </label>
-            )}
-
-            {/* Vodafone Cash */}
-            {hasWallet && (
-            <label
-              className={`block cursor-pointer rounded-[12px] border p-4 transition-colors ${
-                method === "wallet"
-                  ? "border-[#D4AF37] bg-[#131A28]"
-                  : "border-[rgba(255,255,255,0.08)] bg-[#0F1420]"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  checked={method === "wallet"}
-                  onChange={() => setMethod("wallet")}
-                  className="accent-[#D4AF37]"
-                />
-                <span className="font-ui text-[13px] font-semibold text-[#F2EDE3]">
-                  فودافون كاش
-                </span>
-              </div>
-              {method === "wallet" && (
-                <div className="mt-3 space-y-3 border-t border-[rgba(255,255,255,0.06)] pt-3">
-                  <div className="flex items-center justify-between gap-2 rounded-[8px] bg-[#070A12] px-3 py-2 text-[13px]">
-                    <span className="text-[#D4AF37] tabular-nums">
-                      {settings.walletNumber}
-                    </span>
-                    {settings.walletNumber && (
-                      <button
-                        type="button"
-                        onClick={() => copyText("wallet", settings.walletNumber)}
-                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[#C9C3B6] hover:text-[#D4AF37]"
-                      >
-                        {copiedKey === "wallet" ? (
-                          <Check className="h-3.5 w-3.5 text-[#D4AF37]" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        <span>{copiedKey === "wallet" ? "تم النسخ" : "نسخ"}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </label>
-            )}
-
-            {/* Bank transfer */}
-            {hasBank && (
-            <label
-              className={`block cursor-pointer rounded-[12px] border p-4 transition-colors ${
-                method === "bank"
-                  ? "border-[#D4AF37] bg-[#131A28]"
-                  : "border-[rgba(255,255,255,0.08)] bg-[#0F1420]"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <input
-                  type="radio"
-                  name="paymentMethod"
-                  checked={method === "bank"}
-                  onChange={() => setMethod("bank")}
-                  className="accent-[#D4AF37]"
-                />
-                <span className="font-ui text-[13px] font-semibold text-[#F2EDE3]">
-                  تحويل بنكي
-                </span>
-              </div>
-              {method === "bank" && (
-                <div className="mt-3 space-y-3 border-t border-[rgba(255,255,255,0.06)] pt-3">
-                  <div className="flex items-start justify-between gap-2 rounded-[8px] bg-[#070A12] px-3 py-2 text-[13px] leading-6">
-                    <span className="whitespace-pre-line text-[#D4AF37]">
-                      {settings.bankNote}
-                    </span>
-                    {settings.bankNote && (
-                      <button
-                        type="button"
-                        onClick={() => copyText("bank", settings.bankNote)}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] text-[#C9C3B6] hover:text-[#D4AF37]"
-                      >
-                        {copiedKey === "bank" ? (
-                          <Check className="h-3.5 w-3.5 text-[#D4AF37]" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        <span>{copiedKey === "bank" ? "تم النسخ" : "نسخ"}</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </label>
-            )}
-
-            {/* Card: STRICTLY hidden from DOM until settings.cardEnabled === true */}
-            {settings.cardEnabled === true && (
-              <label
-                className={`block cursor-pointer rounded-[12px] border p-4 transition-colors ${
-                  method === "card"
-                    ? "border-[#D4AF37] bg-[#131A28]"
-                    : "border-[rgba(255,255,255,0.08)] bg-[#0F1420]"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <input
-                    type="radio"
-                    name="paymentMethod"
-                    checked={method === "card"}
-                    onChange={() => setMethod("card")}
-                    className="accent-[#D4AF37]"
-                  />
-                  <span className="font-ui text-[13px] font-semibold text-[#F2EDE3]">
-                    بطاقة بنكية
-                  </span>
-                </div>
-              </label>
-            )}
-
-            {/* Receipt upload (JPEG/PNG <= 350KB; SVG rejected) */}
-            {anyMethodAvailable && isTransfer && (
-              <div className="pt-2">
-                <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-[10px] border border-dashed border-[rgba(212,175,55,0.3)] bg-[#070A12]/60 p-4 text-center text-[12px] text-[#C9C3B6] hover:border-[#D4AF37]">
-                  <Upload className="h-4 w-4 text-[#D4AF37]" />
-                  <span>
-                    {receiptUrl
-                      ? `تم إرفاق الإيصال (${Math.round(receiptBytes / 1024)} KB) — اضغط للاستبدال`
-                      : "ارفع إيصال التحويل (JPEG أو PNG، بحد أقصى 350 KB)"}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png"
-                    className="hidden"
-                    onChange={(e) => void handleReceiptChange(e.target.files?.[0])}
-                  />
-                </label>
-                {receiptErr && (
-                  <p className="mt-1.5 text-[12px] text-[#E8C766]">{receiptErr}</p>
-                )}
-              </div>
-            )}
+            <div className="rounded-[10px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 py-3 text-[13px] leading-[1.8] text-[#E8C766]">
+              مش محتاج تحوّل أي مبلغ دلوقتي. بتدفع كاش للمندوب لما الطلب يوصلك: سعر المنتج + الشحن حسب المحافظة.
+            </div>
+            <ul className="space-y-2 text-[13px] leading-[1.8] text-[#C9C3B6]">
+              <li>بنتصل بك على الرقم اللي فوق لتأكيد المقاس والعنوان قبل الشحن.</li>
+              <li>التوصيل من ٢ لـ ٣ أيام عمل بعد التأكيد.</li>
+              <li>لو عندك أي استفسار عن الطلب، كلمنا على نفس الرقم.</li>
+            </ul>
           </section>
+
         </div>
 
         {/* Panel 3 — الملخص */}
