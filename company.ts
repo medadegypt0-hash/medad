@@ -1,5 +1,5 @@
 /**
- * The AI company layer: org, queue, landed cost, catalogue, gates. Implementation in ./company-ai2.ts.
+ * The AI company layer: org, queue, landed cost, catalogue, gates. Implementation in ./company-ai3.ts.
  */
 export {
   mountCompany,
@@ -12,4 +12,4 @@ export {
   bostaShipmentRequest,
   supplierOrderRequest,
   renderTrackingMessage,
-} from "./company-ai2.ts";
+} from "./company-ai3.ts";
