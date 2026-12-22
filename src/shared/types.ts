@@ -119,6 +119,9 @@ export interface Order {
   editionSlug: string;
   items: OrderItem[];
   totalEGPMinor: number;
+  /** Shipping the customer pays the courier on delivery, added on top of the product price. */
+  shippingEGPMinor?: number;
+  governorate?: string;
   currency: "EGP" | "USD";
   discountCode?: string;
   discountAmountEGPMinor?: number;
