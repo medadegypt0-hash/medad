@@ -589,7 +589,7 @@ export async function publishFromCatalogue(input: {
       bullets: [
         `منتج ${priced.category} من كتالوج المورد`,
         `السعر ${formatEGP(priced.sellPriceEGPMinor)}`,
-        "الدفع بتحويل إنستاباي أو بنكي، والشحن بعد تأكيد التحويل",
+        "الدفع كاش للمندوب عند الاستلام",
       ].map((line) => shorten(line, 160)),
       images: [photo],
       imageKind: "supplier_photo",
