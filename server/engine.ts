@@ -228,7 +228,11 @@ async function readTootRadarSignals(): Promise<{ signals: DemandSignal[]; note: 
  try {
  const res = await fetch(`${base}/api/research/early-signals`, {
  method: "POST",
- headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+ headers: {
+ "Content-Type": "application/json",
+ Authorization: `Bearer ${key}`,
+ "x-toot-key": key,
+ },
  body: JSON.stringify({ limit: 5, market: "EG" }),
  signal: controller.signal,
  });
