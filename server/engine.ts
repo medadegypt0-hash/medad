@@ -346,6 +346,8 @@ interface GeneratedProduct {
  priceEGPMinor: number;
  priceUSDMinor: number;
  productType: ProductType;
+ coverImageUrl: string;
+ previewImages: string[];
 }
 
 async function generateViaAmun(
@@ -426,6 +428,10 @@ async function generateViaAmun(
  priceEGPMinor: Math.max(0, Math.round(Number(product.priceEGPMinor ?? 0))),
  priceUSDMinor: Math.max(0, Math.round(Number(product.priceUSDMinor ?? 0))),
  productType: signal.productType,
+ coverImageUrl: String(product.coverImageUrl ?? "").slice(0, 2000),
+ previewImages: Array.isArray(product.previewImages)
+ ? (product.previewImages as unknown[]).map(String).filter(Boolean).slice(0, 3)
+ : [],
  },
  };
  } catch (err) {
@@ -586,6 +592,13 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  priceEGPMinor: generated.product.priceEGPMinor,
  priceUSDMinor: generated.product.priceUSDMinor,
  engineGeneration: "generated_amun",
+ designConfig: {
+ theme: "navy-gold",
+ ...(generated.product.coverImageUrl ? { coverImageUrl: generated.product.coverImageUrl } : {}),
+ ...(generated.product.previewImages.length === 3
+ ? { previewImages: generated.product.previewImages }
+ : {}),
+ },
  } as unknown as Product;
  await setDoc("products", draft.id, draft as unknown as Record<string, unknown>);
  productId = draft.id;
@@ -596,6 +609,11 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  status: "ok",
  detail: `AMUN factory produced "${draft.title}" (${draft.items.length} sections) → draft ${draft.id}`,
  });
+ if (!generated.product.coverImageUrl || generated.product.previewImages.length !== 3) {
+ blockers.push(
+ "AMUN returned no cover or fewer than three preview images, so publishing this draft will be refused until the images are added."
+ );
+ }
  } else {
  steps.push({ step: "generate", status: "failed", detail: generated.reason });
  blockers.push(generated.reason);
@@ -867,4 +885,3 @@ export function mountEngine(app: Express): void {
 
  startScheduler();
 }
-
