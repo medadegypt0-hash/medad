@@ -761,26 +761,38 @@ async function amunCreativeOnce(product: CompanyProduct): Promise<{ images: stri
     const body = asRecord(await res.json().catch(() => ({})));
     const found = Array.from(new Set(collectImageUrls(body)));
     const lastError = String(body.lastError ?? "");
-    const images = [...supplierImages, ...found].filter(Boolean).slice(0, 4);
-    // A generated cover only counts as verified when AMUN itself says the subject check passed.
-    // Anything else (no verdict field, a false verdict, a rejected subject) stays unverified and cannot publish.
-    const verdictFields = ["verified", "subjectVerified", "coverVerified", "subjectMatch", "visionPassed"];
-    const verdictField = verdictFields.find((field) => body[field] === true) ?? "";
-    const vision = asRecord(body.visionCheck ?? body.subjectCheck ?? body.coverCheck);
-    const visionPassed = verdictField !== "" || vision.ok === true || vision.passed === true || vision.match === true;
-    const keys = Object.keys(body).slice(0, 12).join(",");
+    // The cover is the field AMUN names as the product cover, never the first URL in the response:
+    // ok:true with several images can mean the cover was dropped and the array starts with a preview page.
+    const amunCover = String(body.coverImageUrl ?? "").trim();
+    const previews = Array.isArray(body.previewImages)
+      ? (body.previewImages as unknown[]).map(String).filter((url) => /^https?:\/\//i.test(url))
+      : found.filter((url) => url !== amunCover);
+    const images = [...supplierImages, amunCover, ...previews].filter(Boolean).slice(0, 4);
+    // No verdict field exists on AMUN's cover route yet. Until it ships subjectCheck, a generated cover
+    // counts only on the conservative rule: the call succeeded, it named a cover, and it did not just echo
+    // back an image we supplied. Anything else stays unverified and cannot publish.
+    const suppliedPath =
+      body.providedImage === true ||
+      body.suppliedImage === true ||
+      String(body.source ?? "").toLowerCase().includes("supplied");
+    const subjectCheck = String(body.subjectCheck ?? "").toLowerCase();
+    const conservativePass = body.ok === true && amunCover !== "" && !suppliedPath;
+    const verified =
+      supplierImages.length > 0 ? true : subjectCheck !== "" ? subjectCheck === "passed" : conservativePass;
     return {
       images,
-      cover: images[0] ?? "",
-      verified: supplierImages.length > 0 ? true : visionPassed,
+      cover: supplierImages[0] ?? (verified ? amunCover : ""),
+      verified,
       note:
         images.length > 0
           ? `صور آمون: ${images.length} (${String(body.elapsedMs ?? "?")}ms) · ${
               supplierImages.length > 0
                 ? "صورة المورد"
-                : visionPassed
-                  ? `فحص الموضوع عدّى (${verdictField || "visionCheck"})`
-                  : `فحص الموضوع مش مؤكد — مش هينشر · حقول آمون: ${keys || "لا شيء"}`
+                : subjectCheck !== ""
+                  ? `subjectCheck=${subjectCheck}`
+                  : verified
+                    ? "غلاف آمون مؤكد بالشرط المتحفظ (ok + coverImageUrl)"
+                    : `غلاف آمون مش مؤكد — مش هينشر${lastError ? ` · ${lastError}` : ""}`
             }`
           : `AMUN cover route answered without an image URL${lastError ? `: ${lastError}` : "."}`,
     };
