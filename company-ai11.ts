@@ -1534,7 +1534,7 @@ export async function writeCatalogueEntry(
       priceEGPMinor: listing.priceEGPMinor,
       priceUSDMinor: 0,
       pages: listing.bullets.length,
-      format: "نسخة رقمية + توصيل",
+      format: "توصيل لكل مصر",
       coverImageUrl: cover,
       previewImages: previews,
       features: listing.bullets,
@@ -1858,7 +1858,29 @@ export function mountCompany(app: Express): void {
     sendError(res, err);
   }
 });
-app.post("/api/company/catalogue/import", requireOwnerOrKey, async (req: Request, res: Response) => {
+app.post("/api/company/edition/:slug/unpublish", requireOwnerOrKey, async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || "").trim();
+      if (!slug) {
+        res.status(400).json({ error: "محتاج slug." });
+        return;
+      }
+      const edition = await getDoc<Record<string, unknown>>("editions", slug);
+      if (!edition) {
+        res.status(404).json({ error: "Edition not found" });
+        return;
+      }
+      await setDoc("editions", slug, { status: "draft", unpublishedAt: nowIso(), updatedAt: nowIso() }, { merge: true });
+      const productId = String(edition.productId ?? "");
+      if (productId) {
+        await setDoc("products", productId, { status: "ready", updatedAt: nowIso() }, { merge: true });
+      }
+      res.json({ ok: true, slug, status: "draft" });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app.post("/api/company/catalogue/import", requireOwnerOrKey, async (req: Request, res: Response) => {
     try {
       const products = Array.isArray(req.body?.products) ? (req.body.products as CatalogueProduct[]) : [];
       if (products.length === 0) {
