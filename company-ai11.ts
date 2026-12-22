@@ -442,6 +442,25 @@ async function readRadarCandidates(): Promise<{ items: CompanyProduct[]; note: s
     clearTimeout(timer);
   }
 }
+function isTestOrder(order: Record<string, unknown>): boolean {
+  // Test orders, owner orders and self-test flows are not demand. They must never steer product choice.
+  if (order.isTest === true || order.testFlow === true || order.ownerOrder === true) return true;
+  const name = String(order.customerName ?? "").toLowerCase();
+  const contact = String(order.customerContact ?? order.customerPhone ?? "").toLowerCase();
+  const email = String(order.customerEmail ?? "").toLowerCase();
+  const code = String(order.code ?? "");
+  if (/^(test|demo|تجربة|اختبار|تست)/.test(name)) return true;
+  if (/^(test|demo)/.test(email)) return true;
+  if (/^0{6,}/.test(contact.replace(/\D/g, ""))) return true;
+  if (contact === "01000000000" || contact === "01000000001" || contact === "01000000002") return true;
+  const owners = String(process.env.OWNER_EMAILS ?? "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  if (email && owners.includes(email)) return true;
+  if (/^MDD-TEST/i.test(code)) return true;
+  return false;
+}
 async function readOwnOrderSignals(): Promise<{ lines: string[]; topSlug: string }> {
   const orders = await listCollection<Record<string, unknown>>("orders", 100).catch(() => []);
   const counts = new Map<string, number>();
@@ -449,6 +468,7 @@ async function readOwnOrderSignals(): Promise<{ lines: string[]; topSlug: string
     const slug = String(order.editionSlug ?? "");
     const status = String(order.status ?? "");
     if (!slug || status === "rejected" || status === "refunded") continue;
+    if (isTestOrder(order)) continue;
     counts.set(slug, (counts.get(slug) ?? 0) + 1);
   }
   const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -696,7 +716,12 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
       fresh.push(priceCandidate({ ...seedCandidates()[0], id: `cp_ai_${Date.now().toString(36)}_${fresh.length}`, at: nowIso(), name: parts[0].slice(0, 120), category: "AI", evidence: `اقتراح من Gemini: ${parts.slice(3).join(" ") || "طلب موسمي"}`, demandScore: 64, supplierUnitEGPMinor: cost, sellPriceEGPMinor: sell, numbersAreAssumptions: true }));
     }
   }
-  const chosen = (fresh.length > 0 ? fresh : pool).sort((a, b) => (b.demandScore ?? 0) - (a.demandScore ?? 0))[0];
+  const candidates = fresh.length > 0 ? fresh : pool;
+  const priced = candidates.map((candidate) => priceCandidate(candidate));
+  const goReady = priced.filter((candidate) => candidate.verdict === "go");
+  const chosen = (goReady.length > 0 ? goReady : priced).sort(
+    (a, b) => (b.demandScore ?? 0) - (a.demandScore ?? 0) || b.marginBp - a.marginBp
+  )[0];
   if (!chosen) {
     await finishTask(scoutTask, { status: "failed", blockedReason: "No candidate product." });
     await finishTask(ceoTask, { status: "failed", blockedReason: "No candidate product." });
@@ -749,7 +774,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
     productId: product.id,
   });
   const audiencePrompt = [
-    "You are the demand lead of an Egyptian cash-on-delivery store.",
+    "You are the demand lead of an Egyptian online store that takes InstaPay or bank transfer and ships after the transfer is confirmed.",
     `Product: ${product.name} (${product.category}), selling at ${formatEGP(product.sellPriceEGPMinor)}.`,
     "Name the single buyer segment, 3 governorates to start, the price band, the buying trigger, and 2 channels.",
     "Answer in Arabic, 5 short lines, no invented statistics.",
