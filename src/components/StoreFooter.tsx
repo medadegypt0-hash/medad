@@ -11,18 +11,18 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
     {
       title: lang === "ar" ? "الأقسام" : "Catalog",
       links: [
-        { label: lang === "ar" ? "الكتب الرقمية" : "E-Books", path: "/#products" },
-        { label: lang === "ar" ? "القوالب" : "Templates", path: "/#products" },
-        { label: lang === "ar" ? "الحزم الكاملة" : "Bundles", path: "/#products" },
-        { label: lang === "ar" ? "حزم السوشيال" : "Social Packs", path: "/#products" },
+        { label: lang === "ar" ? "قمصان نوم" : "Nightwear", path: "/#products" },
+        { label: lang === "ar" ? "بيجامات" : "Pyjamas", path: "/#products" },
+        { label: lang === "ar" ? "أطقم رجالية" : "Men's Sets", path: "/#products" },
+        { label: lang === "ar" ? "كل المنتجات" : "All Products", path: "/#products" },
       ],
     },
     {
       title: lang === "ar" ? "مداد" : "MIDAD",
       links: [
         { label: lang === "ar" ? "عن مداد" : "About", path: "/#trust" },
-        { label: lang === "ar" ? "التصنيع والتخصيص" : "Custom Studio", path: "/#custom" },
-        { label: lang === "ar" ? "الكورسات" : "Courses", path: "/#products" },
+        { label: lang === "ar" ? "طلبات الجملة" : "Bulk Orders", path: "/#custom" },
+        { label: lang === "ar" ? "الدفع والتوصيل" : "Payment & Delivery", path: "/#footer" },
         { label: lang === "ar" ? "الاستوديو للمالك" : "Owner Studio", path: "/app/today" },
       ],
     },
