@@ -92,16 +92,9 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[12px] text-[#C9C3B6]">
-            {settings.instapayHandle?.trim() && (
-              <span className="rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px]">
-                {lang === "ar" ? "إنستاباي" : "InstaPay"}
-              </span>
-            )}
-            {settings.walletNumber?.trim() && (
-              <span className="rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px]">
-                {lang === "ar" ? "فودافون كاش" : "Vodafone Cash"}
-              </span>
-            )}
+            <span className="rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px]">
+              {lang === "ar" ? "الدفع عند الاستلام" : "Cash on Delivery"}
+            </span>
             {settings.cardEnabled === true && (
               <span className="rounded-[10px] border border-[rgba(255,255,255,0.06)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px] text-[#8A93A5]">
                 {lang === "ar" ? "بطاقة" : "Card"}
