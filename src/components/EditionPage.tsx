@@ -294,6 +294,18 @@ export function EditionPage({
 
             {isPhysicalEdition && (
               <p className="mt-3 text-[12px] leading-[1.8] text-[#8A93A5]">
+                <button
+                  type="button"
+                  onClick={() => onNavigate("/returns")}
+                  className="cursor-pointer text-[#D4AF37] underline decoration-[rgba(212,175,55,0.4)] underline-offset-4"
+                >
+                  {lang === "ar" ? "الاستبدال والاسترجاع خلال ١٤ يوم من الاستلام" : "Returns and exchanges within 14 days"}
+                </button>
+                <br />
+              </p>
+            )}
+            {isPhysicalEdition && (
+              <p className="mt-1 text-[12px] leading-[1.8] text-[#8A93A5]">
                 {lang === "ar"
                   ? `الشحن يُضاف عند إتمام الطلب حسب المحافظة ويُدفع للمندوب عند الاستلام: ${shippingSummaryAr()}`
                   : "Shipping is added at checkout by governorate and paid to the courier on delivery."}
