@@ -67,6 +67,7 @@ const POSTS = "studio_posts";
 const CREATIVES = "studio_creatives";
 const CAMPAIGNS = "studio_campaigns";
 const PROPOSALS = "studio_proposals";
+const EVENTS = "studio_events";
 
 const DELIVERY_LINE = "توصيل ٣-٥ أيام عمل لكل مصر";
 const COD_LINE = "الدفع عند الاستلام";
@@ -120,6 +121,31 @@ function siteUrl(): string {
 
 function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Raises an event the owner's notification bell (and any watcher) can pick up.
+ * A failing event write must never break the store write that triggered it.
+ */
+export async function recordStudioEvent(
+  type: string,
+  title: string,
+  meta: Record<string, unknown> = {}
+): Promise<void> {
+  try {
+    if (getCredentialsStatus() === "missing") return;
+    const id = newId("ev");
+    await setDoc(EVENTS, id, {
+      id,
+      type,
+      title,
+      at: new Date().toISOString(),
+      read: false,
+      ...meta,
+    });
+  } catch {
+    /* notifications are best effort */
+  }
 }
 
 function statusCount(orders: OrderRow[], status: string): number {
@@ -722,6 +748,76 @@ async function listQueue(collection: string): Promise<QueueRow[]> {
   return rows.sort((a, b) => str(b.createdAt).localeCompare(str(a.createdAt)));
 }
 
+/* ------------------------------------------------------------------ */
+/* AMUN bridge: MIDAD never makes a product, it asks AMUN to make one  */
+/* ------------------------------------------------------------------ */
+
+export async function requestProductFromAmun(payload: Record<string, unknown>): Promise<{
+  queued: boolean;
+  forwarded: boolean;
+  requestId: string;
+  message: string;
+}> {
+  const requestId = newId("amun_req");
+  const record = {
+    id: requestId,
+    status: "queued",
+    payload,
+    createdAt: new Date().toISOString(),
+  };
+  if (getCredentialsStatus() !== "missing") {
+    try {
+      await setDoc("amun_requests", requestId, record);
+    } catch {
+      /* the request record is best effort */
+    }
+  }
+  const base = (process.env.AMUN_API_URL ?? "").trim();
+  const key = (process.env.AMUN_API_KEY ?? "").trim();
+  if (!base) {
+    return {
+      queued: true,
+      forwarded: false,
+      requestId,
+      message:
+        "الطلب اتسجل في مداد. التوليد مسؤولية آمون، وربط آمون لسه محتاج AMUN_API_URL و AMUN_API_KEY على السيرفر.",
+    };
+  }
+  try {
+    const res = await fetch(`${base.replace(/\/+$/, "")}/api/amun/product-requests`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { "x-amun-key": key } : {}),
+      },
+      body: JSON.stringify(record),
+    });
+    if (res.ok) {
+      if (getCredentialsStatus() !== "missing") {
+        try {
+          await patchDoc("amun_requests", requestId, { status: "sent_to_amun" });
+        } catch {
+          /* ignore */
+        }
+      }
+      return {
+        queued: false,
+        forwarded: true,
+        requestId,
+        message: "الطلب راح لآمون — آمون هيصنع المنتج ومداد هيستقبله جاهز.",
+      };
+    }
+  } catch {
+    /* fall through to queued */
+  }
+  return {
+    queued: true,
+    forwarded: false,
+    requestId,
+    message: "آمون مش متاح دلوقتي. الطلب محفوظ في مداد ومستني آمون يرجع.",
+  };
+}
+
 export function mountOwnerStudio(app: Express): void {
   /* ---- numbers ---- */
   app.get("/api/owner/numbers", requireOwner, async (_req: Request, res: Response) => {
@@ -772,6 +868,10 @@ export function mountOwnerStudio(app: Express): void {
         return;
       }
       await Promise.all(plan.posts.map((post) => setDoc(POSTS, String(post.id), post)));
+      await recordStudioEvent("content", `${plan.posts.length} بوستات جديدة مستنية موافقتك`, {
+        count: plan.posts.length,
+        kind: "post",
+      });
       res.json({ created: plan.posts.length, posts: plan.posts });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "err" });
@@ -798,6 +898,10 @@ export function mountOwnerStudio(app: Express): void {
         return;
       }
       await Promise.all(built.creatives.map((c) => setDoc(CREATIVES, String(c.id), c)));
+      await recordStudioEvent("creative", `كرييتف جديد لـ «${str(edition.title)}» مستني موافقتك`, {
+        kind: "creative",
+        productSlug: slug,
+      });
       res.json({ created: built.creatives.length, creatives: built.creatives });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "err" });
@@ -866,6 +970,10 @@ export function mountOwnerStudio(app: Express): void {
       };
       await Promise.all(built.creatives.map((c) => setDoc(CREATIVES, String(c.id), c)));
       await setDoc(CAMPAIGNS, id, campaign);
+      await recordStudioEvent("campaign", `مسودة حملة لـ «${str(edition.title)}» مستنية موافقتك`, {
+        kind: "campaign",
+        campaignId: id,
+      });
       res.json({ campaign, creatives: built.creatives });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "err" });
@@ -920,6 +1028,37 @@ export function mountOwnerStudio(app: Express): void {
     res.json({ scripts: ACADEMY });
   });
 
+  /* ---- ask AMUN to make a product (MIDAD never generates) ---- */
+  app.post("/api/owner/product-request", requireOwner, async (req: Request, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const title = String(body.title || "").trim().slice(0, 160);
+      const brief = String(body.brief || "").trim().slice(0, 1200);
+      if (!title) {
+        res.status(400).json({ error: "اكتب اسم المنتج المطلوب من آمون" });
+        return;
+      }
+      const result = await requestProductFromAmun({ title, brief, source: "medad-studio" });
+      await recordStudioEvent("amun_request", `طلب منتج من آمون: «${title}»`, {
+        kind: "amun_request",
+        requestId: result.requestId,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
+  app.get("/api/owner/product-requests", requireOwner, async (_req: Request, res: Response) => {
+    if (!ensureCredentials(res)) return;
+    try {
+      const requests = await listQueue("amun_requests");
+      res.json({ requests });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
   /* ---- learning pass ---- */
   app.get("/api/owner/learning", requireOwner, async (_req: Request, res: Response) => {
     if (!ensureCredentials(res)) return;
@@ -946,6 +1085,143 @@ export function mountOwnerStudio(app: Express): void {
         )
       );
       res.json({ ...result, saved: result.proposals.length });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
+  /* ---- approvals inbox ---- */
+  app.get("/api/owner/inbox", requireOwner, async (_req: Request, res: Response) => {
+    if (!ensureCredentials(res)) return;
+    try {
+      const [posts, creatives, campaigns, products, orders] = await Promise.all([
+        listQueue(POSTS),
+        listQueue(CREATIVES),
+        listQueue(CAMPAIGNS),
+        listCollection<Record<string, unknown>>("products", 100),
+        listCollection<OrderRow>("orders", ORDER_CAP),
+      ]);
+
+      const items: Array<Record<string, unknown>> = [];
+
+      for (const post of posts) {
+        if (post.status !== "pending_approval") continue;
+        items.push({
+          id: String(post.id),
+          kind: "post",
+          title: `بوست ${str(post.day)} — ${str(post.productTitle)}`,
+          why: "مستني موافقتك قبل ما يتسلّم للناشر",
+          createdAt: str(post.createdAt),
+          imageUrl: str(post.imageUrl),
+          canDecide: true,
+        });
+      }
+
+      for (const creative of creatives) {
+        if (creative.status !== "pending_approval") continue;
+        items.push({
+          id: String(creative.id),
+          kind: str(creative.kind),
+          title: `كرييتف ${str(creative.ratio)} — ${str(creative.productTitle)}`,
+          why: "مستني موافقتك قبل ما يدخل حملة",
+          createdAt: str(creative.createdAt),
+          imageUrl: str(creative.imageUrl),
+          canDecide: true,
+        });
+      }
+
+      for (const campaign of campaigns) {
+        if (campaign.status !== "draft") continue;
+        items.push({
+          id: String(campaign.id),
+          kind: "campaign",
+          title: `حملة إعلانية — ${str(campaign.productTitle)}`,
+          why: "مسودة، محتاجة موافقتك",
+          createdAt: str(campaign.createdAt),
+          canDecide: true,
+        });
+      }
+
+      for (const product of products) {
+        if (str(product.status) !== "ready") continue;
+        items.push({
+          id: str(product.id),
+          kind: "product",
+          title: `منتج جاهز للنشر — ${str(product.title)}`,
+          why: "المنتج اتجهّز ومستني صفحة النشر",
+          createdAt: str(product.updatedAt),
+          canDecide: false,
+          href: `/app/prepare/${str(product.id)}`,
+        });
+      }
+
+      for (const order of orders) {
+        if (!["pending_review", "awaiting_transfer"].includes(str(order.status))) continue;
+        items.push({
+          id: str(order.code),
+          kind: "order",
+          title: `أوردر ${str(order.code)} — ${str(order.customerName)}`,
+          why: "مستني تأكيد قبل الشحن",
+          createdAt: str(order.createdAt),
+          amountMinor: orderValue(order),
+          canDecide: true,
+        });
+      }
+
+      items.sort((a, b) => str(b.createdAt).localeCompare(str(a.createdAt)));
+      res.json({ count: items.length, items });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
+  app.get("/api/owner/inbox/count", requireOwner, async (_req: Request, res: Response) => {
+    if (!ensureCredentials(res)) return;
+    try {
+      const [posts, creatives, campaigns, orders] = await Promise.all([
+        listQueue(POSTS),
+        listQueue(CREATIVES),
+        listQueue(CAMPAIGNS),
+        listCollection<OrderRow>("orders", ORDER_CAP),
+      ]);
+      const count =
+        posts.filter((p) => p.status === "pending_approval").length +
+        creatives.filter((c) => c.status === "pending_approval").length +
+        campaigns.filter((c) => c.status === "draft").length +
+        orders.filter((o) => ["pending_review", "awaiting_transfer"].includes(str(o.status))).length;
+      res.json({ count });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
+  /* ---- notification events ---- */
+  app.get("/api/owner/notifications", requireOwner, async (_req: Request, res: Response) => {
+    if (!ensureCredentials(res)) return;
+    try {
+      const events = await listQueue(EVENTS);
+      res.json({
+        unread: events.filter((event) => event.read !== true).length,
+        events: events.slice(0, 40),
+        push: {
+          available: Boolean((process.env.VAPID_PUBLIC_KEY ?? "").trim()),
+          missing: (process.env.VAPID_PUBLIC_KEY ?? "").trim()
+            ? null
+            : "الإشعار على الموبايل (Web Push) محتاج مفاتيح VAPID مجانية تتحط على السيرفر — لحد ما تتحط، الإشعارات بتظهر جوه الاستوديو والجرس بيعدّها",
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
+  app.post("/api/owner/notifications/read", requireOwner, async (_req: Request, res: Response) => {
+    if (!ensureCredentials(res)) return;
+    try {
+      const events = await listQueue(EVENTS);
+      const unread = events.filter((event) => event.read !== true);
+      await Promise.all(unread.map((event) => patchDoc(EVENTS, String(event.id), { read: true })));
+      res.json({ ok: true, marked: unread.length });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "err" });
     }
