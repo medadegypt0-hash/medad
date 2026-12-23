@@ -27,6 +27,7 @@ import { InstallAppBanner } from "./components/InstallAppBanner";
 import { HomeStorefront } from "./components/HomeStorefront";
 import { EditionPage } from "./components/EditionPage";
 import { CheckoutPage } from "./components/CheckoutPage";
+import { PolicyPage } from "./components/PolicyPage";
 import { OrderDonePage } from "./components/OrderDonePage";
 import { AssistantSheet } from "./components/AssistantSheet";
 import { ColdStartLoader } from "./components/ColdStartLoader";
@@ -190,6 +191,7 @@ export default function App() {
   const doneMatch = path.match(/^\/p\/([^/]+)\/done\/([^/]+)$/);
   const buyMatch = path.match(/^\/p\/([^/]+)\/buy$/);
   const editionMatch = path.match(/^\/p\/([^/]+)$/);
+  const policyMatch = path.match(/^\/(?:policy\/)?returns$/);
   const currentProductId = makeMatch?.[1] || prepareMatch?.[1] || "";
   const activeProduct =
     currentProductId && currentProductId !== "new"
@@ -318,6 +320,8 @@ export default function App() {
             )}
           </StudioShell>
         </AuthGate>
+      ) : policyMatch ? (
+        <PolicyPage lang={lang} onNavigate={navigate} />
       ) : doneMatch ? (
         <OrderDonePage
           lang={lang}
