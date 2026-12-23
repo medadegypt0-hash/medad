@@ -30,7 +30,7 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
       title: lang === "ar" ? "السياسات" : "Policies",
       links: [
         { label: lang === "ar" ? "الاستبدال والاسترجاع" : "Returns & Refunds", path: "/returns" },
-        { label: lang === "ar" ? "شروط الترخيص" : "License Terms", path: "/#footer" },
+        { label: lang === "ar" ? "الشروط والأحكام" : "Terms & Conditions", path: "/#footer" },
         { label: lang === "ar" ? "الخصوصية" : "Privacy", path: "/#footer" },
         { label: lang === "ar" ? "الدعم الفني" : "Support", path: "/#footer" },
       ],
