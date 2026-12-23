@@ -1,6 +1,6 @@
 /* MIDAD service worker — installability and static asset caching only.
    Never caches HTML or API responses, so the storefront is always fresh. */
-const CACHE = "midad-static-v1";
+const CACHE = "midad-static-v2";
 const PRECACHE = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
