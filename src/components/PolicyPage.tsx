@@ -37,8 +37,8 @@ export function PolicyPage({ lang, onNavigate }: PolicyPageProps) {
             </p>
             <p className="mt-3">
               اللي بتعمله: كلّمنا على رقم الواتساب اللي في صفحة الطلب، وقول رقم الطلب والمنتج اللي عايز
-              تستبدله أو ترجّعه. بنبعت المندوب يستلمه منك، وبنرجّع المبلغ بنفس طريقة الدفع — كاش أو تحويل
-              على المحفظة أو إنستاباي اللي تختاره.
+              تستبدله أو ترجّعه. بنرتّب مع المورد استلام المنتج منك وبنقولك الميعاد، وبنرجّع المبلغ بنفس
+              طريقة الدفع: كاش، أو تحويل على المحفظة الإلكترونية أو إنستاباي اللي تختاره.
             </p>
             <p className="mt-3">
               بنخلّص الاستبدال أو رد المبلغ خلال <strong className="text-[#F2EDE3]">أسبوع</strong> من يوم
@@ -106,8 +106,9 @@ export function PolicyPage({ lang, onNavigate }: PolicyPageProps) {
             <p>
               You have 14 days from delivery to exchange or return the item for a full refund, without giving
               a reason and at no cost to you. Return shipping is on us. Message the WhatsApp number on your
-              order page with your order code, we send the courier to collect it, and the refund goes back by
-              the same payment method. We complete it within a week of your request.
+              order page with your order code, we arrange collection with our supplier and confirm the date,
+              and the refund goes back by the same payment method. We complete it within a week of your
+              request.
             </p>
           </section>
           <section className="midad-card p-6">
