@@ -340,7 +340,7 @@ function buildNumbers(
 /* 2. الفلوس — money                                                  */
 /* ------------------------------------------------------------------ */
 
-function buildMoney(orders: OrderRow[]) {
+function buildMoney(orders: OrderRow[], costs: Map<string, number>) {
   const byStatus = (statuses: string[]) => orders.filter((o) => statuses.includes(str(o.status)));
   const delivered = byStatus(["delivered"]);
   const withCourier = byStatus(["paid"]);
@@ -357,6 +357,47 @@ function buildMoney(orders: OrderRow[]) {
   const deliveredCount = delivered.length;
   const courierCount = withCourier.length;
 
+  // Supplier cost only counts orders that actually left the store (delivered or shipped).
+  const soldOrders = [...delivered, ...withCourier];
+  let knownCost = 0;
+  let unknownUnits = 0;
+  let knownUnits = 0;
+  for (const order of soldOrders) {
+    for (const item of order.items ?? []) {
+      const qty = num(item.qty) ?? 1;
+      const key = str(item.productId) || str(item.title);
+      const unit = costs.get(key) ?? costs.get(str(item.title));
+      if (typeof unit === "number") {
+        knownCost += unit * qty;
+        knownUnits += qty;
+      } else {
+        unknownUnits += qty;
+      }
+    }
+  }
+  const supplier =
+    unknownUnits === 0
+      ? { valueMinor: knownCost, units: knownUnits, missing: null }
+      : {
+          valueMinor: null,
+          units: knownUnits,
+          missing:
+            knownUnits === 0
+              ? "مفيش سعر شراء مسجّل لأي منتج اتباع — اكتبه من كارت تكلفة المورد تحت"
+              : `ناقص سعر شراء ${unknownUnits} قطعة من ${knownUnits + unknownUnits} اتباعت`,
+        };
+  const netProfit =
+    supplier.valueMinor === null
+      ? {
+          valueMinor: null,
+          missing: "الربح الصافي بيتحسب لما كل قطعة اتباعت يبقى لها سعر شراء",
+        }
+      : {
+          valueMinor: Math.max(0, collectedMinor - returnsMinor - supplier.valueMinor),
+          missing: null,
+          formula: "المحصّل − المرتجعات − تكلفة المورد (الشحن بيتحصّل من العميل للمندوب فمش داخل)",
+        };
+
   return {
     generatedAt: new Date().toISOString(),
     ordersLoaded: orders.length,
@@ -372,14 +413,8 @@ function buildMoney(orders: OrderRow[]) {
       valueMinor: Math.max(0, collectedMinor - returnsMinor),
       note: "المحصّل بعد خصم المرتجعات، وقبل تكلفة شراء المنتج",
     },
-    supplierCost: {
-      valueMinor: null,
-      missing: "مفيش سعر شراء مسجّل لكل منتج على المتجر — من غيره الربح الصافي مش رقم حقيقي",
-    },
-    netProfit: {
-      valueMinor: null,
-      missing: "محتاج تكلفة المورد لكل منتج + مصاريف الشحن علينا (لو فيه) قبل ما نحسب ربح صافي",
-    },
+    supplierCost: supplier,
+    netProfit,
     payout: {
       valueMinor: null,
       missing: "مفيش مواعيد تسوية مسجّلة مع المندوب — الرقم اللي عنده هو اللي فوق، والتحويل لسه مش مسجّل",
@@ -889,6 +924,20 @@ async function readVisits(): Promise<{ today: number; week: number; days: number
   return { today: byDay.get(today) ?? 0, week, days: wanted.length };
 }
 
+const COSTS = "product_costs";
+
+async function readCosts(): Promise<Map<string, number>> {
+  const rows = await listCollection<{ productId?: string; costMinor?: number }>(COSTS, 100);
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    const rec = row as Record<string, unknown>;
+    const id = str(rec.productId) || str(rec.id);
+    const cost = num(rec.costMinor);
+    if (id && typeof cost === "number") map.set(id, cost);
+  }
+  return map;
+}
+
 export function mountOwnerStudio(app: Express): void {
   /* ---- public visit counter (real page loads, no tracking pixels) ---- */
   app.post("/api/track/visit", async (_req: Request, res: Response) => {
@@ -928,7 +977,8 @@ export function mountOwnerStudio(app: Express): void {
     if (!ensureCredentials(res)) return;
     try {
       const { orders } = await loadStore();
-      res.json(buildMoney(orders));
+      const costs = await readCosts().catch(() => new Map<string, number>());
+      res.json(buildMoney(orders, costs));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "err" });
     }
@@ -1116,6 +1166,48 @@ export function mountOwnerStudio(app: Express): void {
     }
   });
 
+  /* ---- supplier cost per product (the owner types it; nothing is guessed) ---- */
+  app.get("/api/owner/product-costs", requireOwner, async (_req: Request, res: Response) => {
+    if (!ensureCredentials(res)) return;
+    try {
+      const rows = await listCollection<Record<string, unknown>>(COSTS, 100);
+      res.json({ costs: rows });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
+  app.post("/api/owner/product-cost", requireOwner, async (req: Request, res: Response) => {
+    if (!ensureCredentials(res)) return;
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const productId = String(body.productId || "").trim();
+      const raw = String(body.costEGP ?? "").trim();
+      if (!productId) {
+        res.status(400).json({ error: "اختار المنتج" });
+        return;
+      }
+      if (raw === "") {
+        res.json({ ok: true, productId, costMinor: null, note: "اتشالت — مفيش تكلفة مسجّلة للمنتج ده" });
+        return;
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value < 0) {
+        res.status(400).json({ error: "اكتب تكلفة صحيحة بالجنيه" });
+        return;
+      }
+      const costMinor = Math.round(value * 100);
+      await setDoc(COSTS, productId, {
+        productId,
+        costMinor,
+        updatedAt: new Date().toISOString(),
+      });
+      res.json({ ok: true, productId, costMinor });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "err" });
+    }
+  });
+
   /* ---- academy ---- */
   app.get("/api/owner/academy", requireOwner, (_req: Request, res: Response) => {
     res.json({ scripts: ACADEMY });
@@ -1237,6 +1329,8 @@ export function mountOwnerStudio(app: Express): void {
 
       for (const product of products) {
         if (str(product.status) !== "ready") continue;
+        const design = (product.designConfig ?? {}) as Record<string, unknown>;
+        const assets = Array.isArray(product.assets) ? (product.assets as unknown[]) : [];
         items.push({
           id: str(product.id),
           kind: "product",
@@ -1245,6 +1339,13 @@ export function mountOwnerStudio(app: Express): void {
           createdAt: str(product.updatedAt),
           canDecide: false,
           href: `/app/prepare/${str(product.id)}`,
+          priceMinor: num(product.priceEGPMinor),
+          imageUrl: str(design.coverImageUrl),
+          description: str(product.description).slice(0, 220),
+          itemsCount: Array.isArray(product.items) ? (product.items as unknown[]).length : 0,
+          assetsCount: assets.length,
+          hasCover: Boolean(str(design.coverImageUrl)),
+          status: str(product.status),
         });
       }
 
