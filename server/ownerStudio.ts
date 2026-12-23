@@ -188,7 +188,12 @@ function orderValue(o: OrderRow): number {
 /* 1. الأرقام — numbers                                               */
 /* ------------------------------------------------------------------ */
 
-function buildNumbers(orders: OrderRow[], editions: EditionRow[], truncated: boolean) {
+function buildNumbers(
+  orders: OrderRow[],
+  editions: EditionRow[],
+  truncated: boolean,
+  visits: { today: number; week: number; days: number }
+) {
   const today = dayKey(new Date().toISOString());
   const weekDays = new Set<string>();
   for (let i = 0; i < 7; i += 1) {
@@ -317,8 +322,11 @@ function buildNumbers(orders: OrderRow[], editions: EditionRow[], truncated: boo
       missing: deliveryRate === null ? "مفيش أوردر مقفول (اتسلّم أو اترفض أو اترجع) لحد الآن" : null,
     },
     visitors: {
-      value: null,
-      missing: "مفيش عدّاد زيارات مركّب على المتجر — الرقم ده محتاج تثبيت تحليلات الأول",
+      value: visits.today,
+      week: visits.week,
+      days: visits.days,
+      note: "زيارات محسوبة من المتجر نفسه (كل زيارة بتحمّل الصفحة الرئيسية مرة)",
+      missing: null,
     },
     bestSellers,
     noSales,
@@ -861,13 +869,55 @@ export async function requestProductFromAmun(payload: {
   }
 }
 
+const VISITS = "visits";
+
+async function readVisits(): Promise<{ today: number; week: number; days: number }> {
+  const today = dayKey(new Date().toISOString()) ?? "";
+  const wanted: string[] = [];
+  for (let i = 0; i < 7; i += 1) {
+    const key = dayKey(addDays(new Date(), -i).toISOString());
+    if (key) wanted.push(key);
+  }
+  const rows = await listCollection<{ count?: number }>(VISITS, 100);
+  const byDay = new Map<string, number>();
+  for (const row of rows) {
+    const id = str((row as Record<string, unknown>).id) || str((row as Record<string, unknown>).day);
+    if (id) byDay.set(id, num((row as Record<string, unknown>).count) ?? 0);
+  }
+  let week = 0;
+  for (const day of wanted) week += byDay.get(day) ?? 0;
+  return { today: byDay.get(today) ?? 0, week, days: wanted.length };
+}
+
 export function mountOwnerStudio(app: Express): void {
+  /* ---- public visit counter (real page loads, no tracking pixels) ---- */
+  app.post("/api/track/visit", async (_req: Request, res: Response) => {
+    if (getCredentialsStatus() === "missing") {
+      res.json({ ok: false });
+      return;
+    }
+    try {
+      const day = dayKey(new Date().toISOString()) ?? "";
+      if (!day) {
+        res.json({ ok: false });
+        return;
+      }
+      const existing = await getDoc<{ count?: number }>(VISITS, day).catch(() => null);
+      const count = (num(existing?.count) ?? 0) + 1;
+      await setDoc(VISITS, day, { id: day, day, count, updatedAt: new Date().toISOString() });
+      res.json({ ok: true });
+    } catch {
+      res.json({ ok: false });
+    }
+  });
+
   /* ---- numbers ---- */
   app.get("/api/owner/numbers", requireOwner, async (_req: Request, res: Response) => {
     if (!ensureCredentials(res)) return;
     try {
       const { orders, editions, truncated } = await loadStore();
-      res.json(buildNumbers(orders, editions, truncated));
+      const visits = await readVisits().catch(() => ({ today: 0, week: 0, days: 7 }));
+      res.json(buildNumbers(orders, editions, truncated, visits));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : "err" });
     }
