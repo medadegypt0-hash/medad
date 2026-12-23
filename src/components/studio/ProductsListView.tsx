@@ -46,7 +46,7 @@ export function ProductsListView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="midad-section-heading text-[22px]">
-          {lang === "ar" ? "مصنع المنتجات" : "Factory Products"}
+          {lang === "ar" ? "منتجات مداد" : "MIDAD Products"}
         </h1>
         <button
           type="button"
