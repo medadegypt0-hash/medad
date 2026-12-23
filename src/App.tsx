@@ -40,6 +40,7 @@ import { PreparePublishView } from "./components/studio/PreparePublishView";
 import { OrdersQueueView } from "./components/studio/OrdersQueueView";
 import { CopilotView } from "./components/studio/CopilotView";
 import { SettingsView } from "./components/studio/SettingsView";
+import { OwnerStudioView } from "./components/studio/OwnerStudioView";
 
 export default function App() {
   const [lang, setLang] = useState<"ar" | "en">("ar");
@@ -58,6 +59,7 @@ export default function App() {
   // Auth state
   const [user, setUser] = useState<User | null>(null);
   const [idToken, setIdToken] = useState<string>("");
+  const [inboxCount, setInboxCount] = useState(0);
 
   // Storefront drawers
   const [cart, setCart] = useState<Edition[]>([]);
@@ -167,6 +169,25 @@ export default function App() {
   }, [idToken, ownerAuthorized, credentialsMissing]);
 
   useEffect(() => {
+    if (!idToken || !ownerAuthorized || credentialsMissing) {
+      setInboxCount(0);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/owner/inbox/count", { headers: { Authorization: `Bearer ${idToken}` } })
+      .then((res) => (res.ok ? res.json() : { count: 0 }))
+      .then((data: { count?: number }) => {
+        if (!cancelled) setInboxCount(Number(data.count) || 0);
+      })
+      .catch(() => {
+        if (!cancelled) setInboxCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [idToken, ownerAuthorized, credentialsMissing, path]);
+
+  useEffect(() => {
     if (path.startsWith("/app/") && ownerAuthorized && idToken && !credentialsMissing) {
       void loadStudioData();
     }
@@ -213,6 +234,7 @@ export default function App() {
         onOpenWishlist={() => setWishlistOpen(true)}
         ownerSignedIn={ownerAuthorized}
         ownerEmail={ownerEmail}
+        inboxCount={ownerAuthorized ? inboxCount : 0}
       />
 
       <InstallAppBanner lang={lang} />
@@ -243,7 +265,13 @@ export default function App() {
               navigate("/");
             }}
           >
-            {path === "/app/orders" ? (
+            {path === "/app/studio" ? (
+              <OwnerStudioView
+                lang={lang}
+                token={idToken}
+                credentialsMissing={credentialsMissing}
+              />
+            ) : path === "/app/orders" ? (
               <OrdersQueueView
                 lang={lang}
                 token={idToken}
