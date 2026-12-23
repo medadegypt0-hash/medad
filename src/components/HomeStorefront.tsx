@@ -149,7 +149,7 @@ export function HomeStorefront({
   });
 
   const trustItems = [
-    { icon: Zap, ar: "توصيل ٢-٣ أيام", en: "2-3 Day Delivery" },
+    { icon: Zap, ar: "توصيل ٣-٥ أيام", en: "3-5 Day Delivery" },
     { icon: ShieldCheck, ar: "الدفع عند الاستلام", en: "Cash on Delivery" },
     { icon: RefreshCcw, ar: "تأكيد المقاس بالتليفون", en: "Size Confirmed by Phone" },
     { icon: Headphones, ar: "دعم بالعربي", en: "Arabic Support" },
@@ -216,7 +216,7 @@ export function HomeStorefront({
               <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2.5 text-[12px] text-[#C9C3B6]">
                 <div className="inline-flex items-center gap-2">
                   <Zap className="h-[18px] w-[18px] text-[#D4AF37] shrink-0" />
-                  <span>{lang === "ar" ? "توصيل ٢-٣ أيام" : "2-3 day delivery"}</span>
+                  <span>{lang === "ar" ? "توصيل ٣-٥ أيام عمل" : "3-5 working days"}</span>
                 </div>
                 <div className="inline-flex items-center gap-2">
                   <Layers className="h-[18px] w-[18px] text-[#D4AF37] shrink-0" />
