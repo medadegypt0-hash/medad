@@ -60,8 +60,8 @@ interface MoneyPayload {
   shippingCharged: { valueMinor: number; note: string };
   returns: { valueMinor: number; orders: number };
   afterReturns: { valueMinor: number; note: string };
-  supplierCost: { valueMinor: null; missing: string };
-  netProfit: { valueMinor: null; missing: string };
+  supplierCost: { valueMinor: number | null; units?: number; missing: string | null };
+  netProfit: { valueMinor: number | null; missing: string | null; formula?: string };
   payout: { valueMinor: null; missing: string };
 }
 
@@ -146,6 +146,11 @@ interface InboxItem {
   amountMinor?: number | null;
   canDecide?: boolean;
   href?: string;
+  priceMinor?: number | null;
+  description?: string;
+  itemsCount?: number;
+  assetsCount?: number;
+  hasCover?: boolean;
 }
 
 interface InboxPayload {
@@ -415,6 +420,8 @@ export function OwnerStudioView({
   const [bellOpen, setBellOpen] = useState(false);
   const [amunTitle, setAmunTitle] = useState("");
   const [amunPhase, setAmunPhase] = useState<"idle" | "running" | "slow">("idle");
+  const [costs, setCosts] = useState<Record<string, number>>({});
+  const [costDraft, setCostDraft] = useState<Record<string, string>>({});
   const [amunResult, setAmunResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [amunBrief, setAmunBrief] = useState("");
   const [editions, setEditions] = useState<EditionOption[]>([]);
@@ -456,6 +463,19 @@ export function OwnerStudioView({
     setEditions(rows);
   }, [token]);
 
+  const loadCosts = useCallback(async () => {
+    if (!token) return;
+    const data = await getJson<{ costs: Array<{ productId?: string; costMinor?: number }> }>(
+      "/api/owner/product-costs",
+      token
+    );
+    const map: Record<string, number> = {};
+    for (const row of data.costs ?? []) {
+      if (row.productId && typeof row.costMinor === "number") map[row.productId] = row.costMinor;
+    }
+    setCosts(map);
+  }, [token]);
+
   const loadAcademy = useCallback(async () => {
     if (!token) return;
     const data = await getJson<{ scripts: AcademyScript[] }>("/api/owner/academy", token);
@@ -485,7 +505,7 @@ export function OwnerStudioView({
     void getJson<NotificationPayload>("/api/owner/notifications", token)
       .then((data) => {
         if ((data.unread ?? 0) > 0) {
-          return postJson("/api/owner/notifications/read", token, {}).then(() => undefined);
+          return postJson("/api/owner/notifications/read", token, {}).then(() => loadNotifications());
         }
         return undefined;
       })
@@ -499,6 +519,7 @@ export function OwnerStudioView({
       loadLearning(),
       loadInbox(),
       loadNotifications(),
+      loadCosts(),
     ]).catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الاستوديو"));
   }, [
     token,
@@ -511,6 +532,7 @@ export function OwnerStudioView({
     loadLearning,
     loadInbox,
     loadNotifications,
+    loadCosts,
   ]);
 
   const run = async (label: string, fn: () => Promise<void>, successText?: string) => {
@@ -720,7 +742,27 @@ export function OwnerStudioView({
       ) : tab === "numbers" ? (
         <NumbersTab data={numbers} />
       ) : tab === "money" ? (
-        <MoneyTab data={money} />
+        <MoneyTab
+          data={money}
+          editions={editions}
+          costs={costs}
+          drafts={costDraft}
+          busy={busy}
+          onDraft={(id, value) => setCostDraft((prev) => ({ ...prev, [id]: value }))}
+          onSave={(id) =>
+            run(
+              `cost-${id}`,
+              async () => {
+                await postJson("/api/owner/product-cost", token, {
+                  productId: id,
+                  costEGP: costDraft[id] ?? "",
+                });
+                await Promise.all([loadCosts(), loadMoney()]);
+              },
+              "اتحفظت تكلفة المورد"
+            )
+          }
+        />
       ) : tab === "content" ? (
         <div className="space-y-4">
           <Card>
@@ -1010,7 +1052,23 @@ function NumbersTab({ data }: { data: NumbersPayload | null }) {
 /* Money tab                                                           */
 /* ------------------------------------------------------------------ */
 
-function MoneyTab({ data }: { data: MoneyPayload | null }) {
+function MoneyTab({
+  data,
+  editions,
+  costs,
+  drafts,
+  busy,
+  onDraft,
+  onSave,
+}: {
+  data: MoneyPayload | null;
+  editions: EditionOption[];
+  costs: Record<string, number>;
+  drafts: Record<string, string>;
+  busy: string | null;
+  onDraft: (id: string, value: string) => void;
+  onSave: (id: string) => void;
+}) {
   if (!data) return <Empty>بيتم تحميل الفلوس من الأوردرات…</Empty>;
   const rows: Array<{ label: string; value: string; hint?: string; missing?: string }> = [
     {
@@ -1043,12 +1101,60 @@ function MoneyTab({ data }: { data: MoneyPayload | null }) {
       value: egp(data.afterReturns.valueMinor),
       hint: data.afterReturns.note,
     },
-    { label: "تكلفة المورد", value: "", missing: data.supplierCost.missing },
-    { label: "ربح صافي", value: "", missing: data.netProfit.missing },
+    {
+      label: "تكلفة المورد",
+      value: egp(data.supplierCost.valueMinor),
+      hint: data.supplierCost.units ? `${data.supplierCost.units} قطعة ليها تكلفة مسجّلة` : undefined,
+      missing: data.supplierCost.missing ?? undefined,
+    },
+    {
+      label: "ربح صافي",
+      value: egp(data.netProfit.valueMinor),
+      hint: data.netProfit.formula,
+      missing: data.netProfit.missing ?? undefined,
+    },
     { label: "تحويل من المندوب", value: "", missing: data.payout.missing },
   ];
   return (
     <div className="space-y-3">
+      <Card>
+        <SectionTitle hint="انت اللي بتكتبه — مش رقم بنخمّنه">تكلفة شراء كل منتج من المورد</SectionTitle>
+        {editions.length === 0 ? (
+          <Empty>مفيش منتجات منشورة.</Empty>
+        ) : (
+          <div className="space-y-2">
+            {editions.slice(0, 12).map((edition) => (
+              <div key={edition.slug} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 truncate font-ui text-[11px] text-[#F2EDE3]">
+                  {edition.title}
+                </span>
+                <span className="font-ui text-[10px] text-[#8A93A5]">
+                  بيتبيع بـ {egp(edition.priceMinor)}
+                </span>
+                <input
+                  value={drafts[edition.slug] ?? (costs[edition.slug] ? String(costs[edition.slug] / 100) : "")}
+                  onChange={(event) => onDraft(edition.slug, event.target.value)}
+                  inputMode="decimal"
+                  placeholder="تكلفة ج.م"
+                  className="w-[92px] rounded-[8px] border border-[rgba(255,255,255,0.12)] bg-[#0B0F18] px-2 py-1 font-ui text-[11px] text-[#F2EDE3]"
+                />
+                <button
+                  type="button"
+                  disabled={busy === `cost-${edition.slug}`}
+                  onClick={() => onSave(edition.slug)}
+                  className="cursor-pointer rounded-[8px] border border-[rgba(212,175,55,0.4)] px-2.5 py-1 font-ui text-[10px] text-[#E8C766] disabled:opacity-50"
+                >
+                  احفظ
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="mt-2 font-ui text-[10px] leading-4 text-[#8A93A5]">
+          سيب الخانة فاضية لو مش عارف التكلفة — الاستوديو هيقول «غير متاح» بدل ما يخمّن.
+        </p>
+      </Card>
+
       {rows.map((row) => (
         <Card key={row.label}>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1612,7 +1718,19 @@ function InboxTab({
               <p className="mt-1 font-ui text-[10px] text-[#6F7789]">
                 {cairoDate(item.createdAt)}
                 {item.amountMinor ? ` · ${egp(item.amountMinor)}` : ""}
+                {item.priceMinor ? ` · السعر ${egp(item.priceMinor)}` : ""}
               </p>
+              {item.kind === "product" ? (
+                <div className="mt-2 rounded-[10px] bg-[#0B0F18] p-2">
+                  {item.description ? (
+                    <p className="font-ui text-[10px] leading-5 text-[#B9B2A5]">{item.description}</p>
+                  ) : null}
+                  <p className="mt-1 font-ui text-[9px] text-[#8A93A5]">
+                    {item.itemsCount ?? 0} عنصر · {item.assetsCount ?? 0} ملف ·{" "}
+                    {item.hasCover ? "فيه غلاف" : "مفيش غلاف"}
+                  </p>
+                </div>
+              ) : null}
             </div>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
