@@ -19,6 +19,7 @@ export function StudioShell({
   children,
 }: StudioShellProps) {
   const tabs = [
+    { path: "/app/studio", ar: "استوديو المالك", en: "Owner Studio" },
     { path: "/app/today", ar: "اليوم", en: "Today" },
     { path: "/app/orders", ar: "الطلبات", en: "Orders" },
     { path: "/app/products", ar: "المنتجات", en: "Products" },
