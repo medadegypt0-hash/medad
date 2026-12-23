@@ -703,15 +703,17 @@ export function OwnerStudioView({
                   run(
                     "amun-request",
                     async () => {
-                      await postJson("/api/owner/product-request", token, {
-                        title: amunTitle,
-                        brief: amunBrief,
-                      });
+                      const result = await postJson<{ message?: string }>(
+                        "/api/owner/product-request",
+                        token,
+                        { title: amunTitle, brief: amunBrief }
+                      );
                       setAmunTitle("");
                       setAmunBrief("");
                       await loadNotifications();
+                      setNotice(result.message ?? "الطلب اتسجل");
                     },
-                    "الطلب اتسجل — آمون هيصنع المنتج"
+                    undefined
                   )
                 }
                 className="midad-gold-btn inline-flex cursor-pointer items-center justify-center gap-1.5 px-4 py-2 font-ui text-[11px] font-bold disabled:opacity-50"
