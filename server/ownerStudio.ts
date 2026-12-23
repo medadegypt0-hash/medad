@@ -832,8 +832,8 @@ export async function requestProductFromAmun(payload: {
         ...(briefId ? { briefId } : {}),
         duplicate,
         message: duplicate
-          ? "آمون عنده منتج بنفس الموضوع بالفعل — رجّع الـ brief الموجود بدل ما يتصنع تاني."
-          : "آمون استلم الطلب وبدأ يصنع المنتج — مداد هيستقبله جاهز.",
+          ? `آمون عنده منتج بنفس الموضوع بالفعل (briefId: ${briefId ?? "—"}) — رجّع الموجود بدل ما يتصنع تاني.`
+          : `آمون استلم الطلب وبدأ يصنع المنتج (briefId: ${briefId ?? "—"}).`,
       };
     }
     const code = String(data.error ?? data.code ?? "");
