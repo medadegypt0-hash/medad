@@ -145,6 +145,17 @@ export default function App() {
     void boot();
   }, [boot]);
 
+  // One real visit per browser session, counted by the server (no analytics SDK).
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem("medad_visit_sent") === "1") return;
+      sessionStorage.setItem("medad_visit_sent", "1");
+    } catch {
+      return;
+    }
+    void fetch("/api/track/visit", { method: "POST" }).catch(() => undefined);
+  }, []);
+
   const ownerEmail = user?.email?.toLowerCase() ?? null;
   const ownerAuthorized = Boolean(
     user && user.emailVerified && ownerEmail && ownerEmails.includes(ownerEmail)
