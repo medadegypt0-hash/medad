@@ -134,7 +134,7 @@ export function AuthGate({
               ? `الحساب الحالي (${ownerEmail || ""}) غير مصرح له بالدخول إلى الاستوديو.`
               : `The signed-in account (${ownerEmail || ""}) is not listed in OWNER_EMAILS.`
             : lang === "ar"
-              ? "سجّل الدخول بحساب Google المعتمد للوصول إلى مصنع المنتجات والنشر."
+              ? "سجّل الدخول بحساب Google المعتمد للوصول إلى استوديو مداد والنشر."
               : "Sign in with your verified owner Google account to access the product studio."}
         </p>
 
