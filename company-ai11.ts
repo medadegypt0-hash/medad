@@ -124,6 +124,7 @@ export interface CompanyProduct {
   listing?: Listing;
   supplierImages?: string[];
   slugOverride?: string;
+  merchClass?: MerchClass;
   note?: string;
 }
 const AGENT_SEED: CompanyAgent[] = [
@@ -444,6 +445,19 @@ async function readRadarCandidates(): Promise<{ items: CompanyProduct[]; note: s
     clearTimeout(timer);
   }
 }
+export type MerchClass = "nightwear" | "women_other" | "men" | "kids";
+// A lingerie-only storefront narrows the audience and what ad platforms approve, so nightwear is
+// capped at half the published products and the rest of the shelf is filled from other lines.
+const NIGHTWEAR_RE = /قميص نوم|بيجامة|بيبي دول|لانجيري|دانتيل|توب حمالات|روب|كيمونو|كاش|بودي/;
+export function classifyMerch(name: string, category: string): MerchClass {
+  const title = String(name || "");
+  const cat = String(category || "");
+  if (/أطفال|ولادي|بناتي|اطفال/.test(cat) || /أطفال|ولادي|بناتي/.test(title)) return "kids";
+  if (/رجالي/.test(cat) || /رجالي/.test(title)) return "men";
+  if (NIGHTWEAR_RE.test(title)) return "nightwear";
+  return "women_other";
+}
+const MERCH_PRIORITY: Record<MerchClass, number> = { men: 0, kids: 1, women_other: 2, nightwear: 3 };
 const CATALOGUE = "company_catalogue";
 const CATALOGUE_ID = "msweq";
 export interface CatalogueProduct {
@@ -502,6 +516,7 @@ function catalogueCandidate(entry: CatalogueProduct): CompanyProduct | null {
     verdict: "test" as const,
     numbersAreAssumptions: false,
     supplierImages: [photo],
+    merchClass: classifyMerch(entry.name, String(entry.category ?? "")),
     slugOverride: `msweq-${idPart}`.slice(0, 80),
     note: entry.product_url ? `صفحة المورد: ${entry.product_url}` : "من كتالوج مسوّق",
   });
@@ -935,8 +950,28 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   const catalogueGo = goReady.filter((candidate) => candidate.source === "msweq-catalogue");
   // A real catalogue product with a real supplier photo beats a guessed product with generated art.
   const choicePool = catalogueGo.length > 0 ? catalogueGo : goReady.length > 0 ? goReady : priced;
-  const chosen = choicePool.sort(
-    (a, b) => (b.demandScore ?? 0) - (a.demandScore ?? 0) || b.marginBp - a.marginBp
+  const publishedEditions = await listCollection<Record<string, unknown>>("editions", 100).catch(() => []);
+  const liveEditions = publishedEditions.filter((edition) => String(edition.status ?? "") === "published");
+  const merchCounts: Record<MerchClass, number> = { nightwear: 0, women_other: 0, men: 0, kids: 0 };
+  for (const edition of liveEditions) {
+    merchCounts[classifyMerch(String(edition.title ?? ""), String(edition.category ?? ""))] += 1;
+  }
+  const nightShare = liveEditions.length > 0 ? merchCounts.nightwear / liveEditions.length : 0;
+  const underCap = choicePool.filter(
+    (candidate) => !(nightShare >= 0.5 && candidate.merchClass === "nightwear")
+  );
+  const shelf = underCap.length > 0 ? underCap : choicePool;
+  step(
+    "scout",
+    "shelf-mix",
+    "ok",
+    `المنشور ${liveEditions.length} · لانجيري/ملابس نوم ${merchCounts.nightwear} (${Math.round(nightShare * 100)}%) · رجالي ${merchCounts.men} · أطفال ${merchCounts.kids}`
+  );
+  const chosen = shelf.sort(
+    (a, b) =>
+      (MERCH_PRIORITY[a.merchClass ?? "women_other"] ?? 2) - (MERCH_PRIORITY[b.merchClass ?? "women_other"] ?? 2) ||
+      (b.demandScore ?? 0) - (a.demandScore ?? 0) ||
+      b.marginBp - a.marginBp
   )[0];
   if (!chosen) {
     await finishTask(scoutTask, { status: "failed", blockedReason: "No candidate product." });
