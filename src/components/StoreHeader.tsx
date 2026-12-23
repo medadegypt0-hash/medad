@@ -31,13 +31,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { key: "home", path: "/", ar: "الرئيسية", en: "Home" },
   { key: "products", path: "/#products", ar: "المنتجات", en: "Products" },
-  {
-    key: "custom",
-    path: "/#custom",
-    ar: "التصنيع والتخصيص",
-    en: "Custom Studio",
-  },
-  { key: "business", path: "/#custom", ar: "حلول الأعمال", en: "Business" },
+  { key: "custom", path: "/#custom", ar: "طلبات الجملة", en: "Bulk Orders" },
   { key: "about", path: "/#trust", ar: "من نحن", en: "About" },
   { key: "support", path: "/#footer", ar: "الدعم", en: "Support" },
 ];
@@ -153,8 +147,8 @@ export function StoreHeader({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={
               lang === "ar"
-                ? "ابحث عن منتج أو قالب…"
-                : "Search a product or template…"
+                ? "ابحث عن منتج…"
+                : "Search for a product…"
             }
             className="h-[40px] w-full rounded-[999px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] text-[13px] text-[#F2EDE3] placeholder:text-[#8A93A5] transition-colors focus:border-[#D4AF37] focus:outline-none"
             style={{ paddingInlineStart: "40px", paddingInlineEnd: "16px" }}
