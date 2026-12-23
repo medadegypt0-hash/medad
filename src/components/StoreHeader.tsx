@@ -165,7 +165,7 @@ export function StoreHeader({
           <button
             type="button"
             onClick={() => onNavigate("/app/today")}
-            aria-label={lang === "ar" ? "المصنع" : "Factory Studio"}
+            aria-label={lang === "ar" ? "استوديو مداد" : "MIDAD Studio"}
             title={lang === "ar" ? "استوديو مداد" : "MIDAD Studio"}
             className="flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] text-[#D4AF37] transition-colors hover:border-[#D4AF37]"
           >
