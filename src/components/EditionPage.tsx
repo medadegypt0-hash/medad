@@ -183,14 +183,14 @@ export function EditionPage({
   const meta = PRODUCT_TYPE_META[edition.type];
   const deliveryLine = settings.deliveryTimeNote?.trim()
     ? settings.deliveryTimeNote.trim()
-    : "التوصيل من ٢ لـ ٣ أيام عمل بعد تأكيد الطلب بالتليفون";
+    : "التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة";
 
   const related = allEditions
     .filter((e) => e.slug !== edition.slug && e.status === "published")
     .slice(0, 2);
 
   const trustItems = [
-    { icon: Zap, ar: "توصيل ٢-٣ أيام", en: "2-3 Day Delivery" },
+    { icon: Zap, ar: "توصيل ٣-٥ أيام", en: "3-5 Day Delivery" },
     { icon: ShieldCheck, ar: "الدفع عند الاستلام", en: "Cash on Delivery" },
     { icon: RefreshCcw, ar: "تأكيد المقاس بالتليفون", en: "Size Confirmed by Phone" },
     { icon: Headphones, ar: "دعم بالعربي", en: "Arabic Support" },
@@ -379,8 +379,8 @@ export function EditionPage({
               <p className="text-[14px] leading-[1.8] text-[#F2EDE3]">
                 {isPhysicalEdition
                   ? lang === "ar"
-                    ? "التوصيل من ٢ لـ ٣ أيام عمل داخل مصر. بتدفع للمندوب عند الاستلام، والشحن حسب المحافظة. بنتأكد من المقاس والعنوان بالتليفون قبل الشحن."
-                    : "Delivery in 2-3 working days inside Egypt. You pay the courier on delivery, shipping by governorate. We confirm size and address by phone before shipping."
+                    ? "التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة. بتدفع للمندوب عند الاستلام، والشحن حسب المحافظة. بنتأكد من المقاس والعنوان بالتليفون قبل الشحن."
+                    : "Delivery in 3 to 5 working days from the order, depending on governorate. You pay the courier on delivery. We confirm size and address by phone before shipping."
                   : edition.deliveryKind === "course"
                   ? lang === "ar"
                     ? "تُفتح دروس الكورس باستخدام كود الطلب الخاص بك."
