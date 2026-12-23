@@ -448,7 +448,7 @@ async function readRadarCandidates(): Promise<{ items: CompanyProduct[]; note: s
 export type MerchClass = "nightwear" | "women_other" | "men" | "kids";
 // A lingerie-only storefront narrows the audience and what ad platforms approve, so nightwear is
 // capped at half the published products and the rest of the shelf is filled from other lines.
-const NIGHTWEAR_RE = /قميص نوم|بيجامة|بيبي دول|لانجيري|دانتيل|توب حمالات|روب|كيمونو|كاش|بودي|بدلة رقص|برا|جيبة طويلة بفتحة/;
+const NIGHTWEAR_RE = /قميص نوم|بيجامة|بيبي دول|لانجيري|دانتيل|توب حمالات|روب|كيمونو|كاش|بودي|بدلة رقص|برا|جيبة طويلة بفتحة|هوت شورت|تطعيم تول|بيبي|بادي/;
 export function classifyMerch(name: string, category: string): MerchClass {
   const title = String(name || "");
   const cat = String(category || "");
