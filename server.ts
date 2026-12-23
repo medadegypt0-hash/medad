@@ -1605,8 +1605,29 @@ async function start(): Promise<void> {
   const isProd = process.env.NODE_ENV === "production";
   if (isProd) {
     const distDir = path.resolve(process.cwd(), "dist");
-    app.use(express.static(distDir));
+    // The app shell must never be served stale: a cached bundle can show old copy and old payment
+    // wording while the data underneath has already moved. Hashed assets keep their long cache.
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const name = path.basename(filePath);
+          if (name === "sw.js" || name.endsWith(".webmanifest")) {
+            res.setHeader("Cache-Control", "no-cache, must-revalidate");
+            res.setHeader("Service-Worker-Allowed", "/");
+            return;
+          }
+          if (name === "index.html") {
+            res.setHeader("Cache-Control", "no-store, must-revalidate");
+            return;
+          }
+          if (/\/assets\//.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          }
+        },
+      })
+    );
     app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-store, must-revalidate");
       res.sendFile(path.join(distDir, "index.html"));
     });
   } else {
