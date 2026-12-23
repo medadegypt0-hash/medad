@@ -269,8 +269,8 @@ export function HomeStorefront({
               </h2>
               <p className="mt-1 text-[13px] text-[#C9C3B6]">
                 {lang === "ar"
-                  ? "اسأل عن أي منتج أو قالب، وسيقترح الأنسب لاحتياجك"
-                  : "Ask about any product or template to find the best match for your needs."}
+                  ? "اسأل عن أي منتج، وسيقترح الأنسب لاحتياجك"
+                  : "Ask about any product to find the best match for your needs."}
               </p>
               <div className="mt-3 flex flex-wrap gap-2" data-testid="ai-band-chips">
                 {AI_CHIPS.map((chip) => (
@@ -389,8 +389,8 @@ export function HomeStorefront({
               src={SERVICE_BANNER}
               alt={
                 lang === "ar"
-                  ? "خدمات التخصيص للعلامات التجارية"
-                  : "Bespoke Brand Customization"
+                  ? "طلبات الجملة للمحلات والفنادق"
+                  : "Bulk orders for shops and hotels"
               }
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
@@ -399,8 +399,8 @@ export function HomeStorefront({
           <div className="flex flex-col justify-center p-6 md:p-10">
             <h2 className="font-display text-[24px] font-bold text-[#F2EDE3] md:text-[28px]">
               {lang === "ar"
-                ? "خدمات التخصيص للعلامات التجارية"
-                : "Bespoke Customization for Brands"}
+                ? "طلبات الجملة والمحلات"
+                : "Bulk Orders for Shops and Hotels"}
             </h2>
             <p className="mt-3 text-[14px] leading-[1.8] text-[#C9C3B6]">
               {lang === "ar"
@@ -413,7 +413,7 @@ export function HomeStorefront({
                 onClick={onOpenCustomRequest}
                 className="midad-gold-btn cursor-pointer px-6 py-2.5 font-ui text-[12px] font-semibold whitespace-nowrap"
               >
-                {lang === "ar" ? "اطلب عرض تخصيص خاص" : "Request Custom Quote"}
+                {lang === "ar" ? "اطلب عرض جملة" : "Request a Bulk Quote"}
               </button>
             </div>
           </div>
