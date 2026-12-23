@@ -55,6 +55,7 @@ import {
 import { generateProductDraft } from "./server/gemini.ts";
 import { mountEngine } from "./server/engine.ts";
 import { mountCompany } from "./company.ts";
+import { mountOwnerStudio, recordStudioEvent } from "./server/ownerStudio.ts";
 
 // R1: Exit immediately with the exact message if FIRESTORE_DATABASE_ID is missing or empty.
 // Only explicit non-production --dev-preview boots the UI shell without a DB id; it NEVER
@@ -450,6 +451,11 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
       payload.discountAmountEGPMinor = discountAmountEGPMinor;
     }
     await setDoc("orders", code, payload);
+    void recordStudioEvent("order", `أوردر جديد ${code} — ${customerName}`, {
+      kind: "order",
+      orderCode: code,
+      valueMinor: totalEGPMinor,
+    });
     logRouteFail("/api/orders", 200, `created ${code} ${totalEGPMinor}`);
     res.json({ ok: true, code, totalEGPMinor, shippingEGPMinor, discountAmountEGPMinor });
   } catch (err) {
@@ -1596,6 +1602,7 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, 
 
 mountEngine(app);
 mountCompany(app);
+mountOwnerStudio(app);
 
 // ==================================================
 // Static / Vite SPA Hosting
