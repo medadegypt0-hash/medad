@@ -348,6 +348,15 @@ export function CheckoutPage({
               <li>بنتصل بك على الرقم اللي فوق لتأكيد المقاس والعنوان قبل الشحن.</li>
               <li>التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة.</li>
               <li>لو عندك أي استفسار عن الطلب، كلمنا على نفس الرقم.</li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("/returns")}
+                  className="cursor-pointer text-[#D4AF37] underline decoration-[rgba(212,175,55,0.4)] underline-offset-4"
+                >
+                  الاستبدال والاسترجاع خلال ١٤ يوم من الاستلام — التفاصيل
+                </button>
+              </li>
             </ul>
           </section>
 
