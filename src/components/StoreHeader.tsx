@@ -21,6 +21,7 @@ interface StoreHeaderProps {
   onOpenWishlist: () => void;
   ownerSignedIn: boolean;
   ownerEmail?: string | null;
+  inboxCount?: number;
 }
 
 const NAV_ITEMS: Array<{
@@ -48,6 +49,7 @@ export function StoreHeader({
   onOpenCart,
   onOpenWishlist,
   ownerSignedIn,
+  inboxCount,
 }: StoreHeaderProps) {
   return (
     <header className="w-full bg-[#070A12]">
@@ -161,9 +163,14 @@ export function StoreHeader({
             onClick={() => onNavigate("/app/today")}
             aria-label={lang === "ar" ? "استوديو مداد" : "MIDAD Studio"}
             title={lang === "ar" ? "استوديو مداد" : "MIDAD Studio"}
-            className="flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] text-[#D4AF37] transition-colors hover:border-[#D4AF37]"
+            className="relative flex h-[40px] w-[40px] cursor-pointer items-center justify-center rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] text-[#D4AF37] transition-colors hover:border-[#D4AF37]"
           >
             <Layers className="h-[18px] w-[18px]" />
+            {ownerSignedIn && (inboxCount ?? 0) > 0 ? (
+              <span className="absolute -top-1.5 -left-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#D4AF37] px-1 font-ui text-[10px] font-bold text-[#070A12]">
+                {inboxCount}
+              </span>
+            ) : null}
           </button>
 
           <button
