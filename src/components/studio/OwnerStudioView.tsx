@@ -27,7 +27,7 @@ interface NumbersPayload {
   week: { days: number; orders: number; valueMinor: number; delivered: number; rejected: number };
   aov: { valueMinor: number; basis: number } | null;
   deliveryRate: { pct: number | null; delivered: number; closed: number; missing: string | null };
-  visitors: { value: null; missing: string };
+  visitors: { value: number | null; week: number; days: number; note: string; missing: string | null };
   bestSellers: Array<{ id: string; title: string; qty: number; valueMinor: number }>;
   noSales: Array<{ slug: string; title: string; priceMinor: number | null; imageUrl: string }>;
   needsCall: Array<{
@@ -480,6 +480,16 @@ export function OwnerStudioView({
   useEffect(() => {
     if (!token || credentialsMissing) return;
     setError(null);
+    // Opening the studio counts as seeing what was already waiting: the bell then
+    // only shows what arrived since. Events stay in the log; only `read` changes.
+    void getJson<NotificationPayload>("/api/owner/notifications", token)
+      .then((data) => {
+        if ((data.unread ?? 0) > 0) {
+          return postJson("/api/owner/notifications/read", token, {}).then(() => undefined);
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
     Promise.all([
       loadNumbers(),
       loadMoney(),
@@ -896,7 +906,11 @@ function NumbersTab({ data }: { data: NumbersPayload | null }) {
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="زيّار" value="—" unavailable={data.visitors.missing} />
+        <Stat
+          label="زيارات النهارده"
+          value={String(data.visitors.value ?? 0)}
+          sub={`${data.visitors.week} في ${data.visitors.days} أيام`}
+        />
         <Stat label="أوردرات اتسلّمت (٧ أيام)" value={String(data.week.delivered)} />
         <Stat label="أوردرات اترفضت (٧ أيام)" value={String(data.week.rejected)} />
         <Stat label="أوردرات محمّلة للقراءة" value={String(data.ordersLoaded)} sub={data.truncated ? "آخر ١٠٠ أوردر (سقف القراءة)" : "كل الأوردرات"} />
