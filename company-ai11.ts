@@ -458,12 +458,19 @@ export function classifyMerch(name: string, category: string): MerchClass {
   return "women_other";
 }
 const MERCH_PRIORITY: Record<MerchClass, number> = { men: 0, kids: 1, women_other: 2, nightwear: 3 };
+const MERCH_CLASSES: MerchClass[] = ["nightwear", "women_other", "men", "kids"];
+export function isMerchClass(value: unknown): value is MerchClass {
+  return typeof value === "string" && (MERCH_CLASSES as string[]).includes(value);
+}
 const CATALOGUE = "company_catalogue";
 const CATALOGUE_ID = "msweq";
 export interface CatalogueProduct {
   id: string;
   name: string;
+  /** Supplier category as exported (نسائي / رجالي / أطفال). */
   category?: string;
+  /** Shelf tag we publish from. When present it wins over any inference from the name. */
+  family?: MerchClass;
   base_price_egp: number;
   supplier_suggested_price_egp?: number;
   suggested_price_40pct_egp?: number;
@@ -516,7 +523,9 @@ function catalogueCandidate(entry: CatalogueProduct): CompanyProduct | null {
     verdict: "test" as const,
     numbersAreAssumptions: false,
     supplierImages: [photo],
-    merchClass: classifyMerch(entry.name, String(entry.category ?? "")),
+    // Publish from the tag. Keyword inference on the name is only a last-resort fallback for rows
+    // that have never been tagged, and it is known to miss items with vague titles.
+    merchClass: isMerchClass(entry.family) ? entry.family : classifyMerch(entry.name, String(entry.category ?? "")),
     slugOverride: `msweq-${idPart}`.slice(0, 80),
     note: entry.product_url ? `صفحة المورد: ${entry.product_url}` : "من كتالوج مسوّق",
   });
@@ -954,7 +963,11 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   const liveEditions = publishedEditions.filter((edition) => String(edition.status ?? "") === "published");
   const merchCounts: Record<MerchClass, number> = { nightwear: 0, women_other: 0, men: 0, kids: 0 };
   for (const edition of liveEditions) {
-    merchCounts[classifyMerch(String(edition.title ?? ""), String(edition.category ?? ""))] += 1;
+    const tagged = edition.family;
+    const shelfClass = isMerchClass(tagged)
+      ? tagged
+      : classifyMerch(String(edition.title ?? ""), String(edition.category ?? ""));
+    merchCounts[shelfClass] += 1;
   }
   const nightShare = liveEditions.length > 0 ? merchCounts.nightwear / liveEditions.length : 0;
   const underCap = choicePool.filter(
@@ -1600,6 +1613,7 @@ export async function writeCatalogueEntry(
       fulfillment: "cod_dropship",
       status: "published",
       physical: true,
+      family: product.merchClass ?? classifyMerch(listing.title, product.category),
       paymentFlow: "transfer_then_ship",
       createdAt: now,
       updatedAt: now,
@@ -1945,6 +1959,46 @@ app.post("/api/company/edition/:slug/unpublish", requireOwnerOrKey, async (req: 
         await setDoc("products", productId, { status: "ready", updatedAt: nowIso() }, { merge: true });
       }
       res.json({ ok: true, slug, status: "draft" });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app.post("/api/company/catalogue/tag", requireOwnerOrKey, async (req: Request, res: Response) => {
+    try {
+      const tags = Array.isArray(req.body?.tags) ? (req.body.tags as Array<Record<string, unknown>>) : [];
+      if (tags.length === 0) {
+        res.status(400).json({ error: "محتاج قائمة tags." });
+        return;
+      }
+      const doc = await readCatalogue();
+      const wanted = new Map<string, MerchClass>();
+      for (const tag of tags) {
+        const id = String(tag.id ?? "").trim();
+        const family = tag.family;
+        if (id && isMerchClass(family)) wanted.set(id, family);
+      }
+      const products = doc.products.map((entry) => {
+        const family = wanted.get(String(entry.id));
+        return family ? { ...entry, family } : entry;
+      });
+      const counts: Record<MerchClass, number> = { nightwear: 0, women_other: 0, men: 0, kids: 0 };
+      let untagged = 0;
+      for (const entry of products) {
+        if (isMerchClass(entry.family)) counts[entry.family] += 1;
+        else untagged += 1;
+      }
+      await setDoc(CATALOGUE, CATALOGUE_ID, {
+        id: CATALOGUE_ID,
+        source: doc.source,
+        count: products.length,
+        usable: products.length,
+        products,
+        importedAt: doc.importedAt,
+        taggedAt: nowIso(),
+        familyCounts: counts,
+        untagged,
+      } as unknown as Record<string, unknown>);
+      res.json({ ok: true, tagged: wanted.size, counts, untagged });
     } catch (err) {
       sendError(res, err);
     }
