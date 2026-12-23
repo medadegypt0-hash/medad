@@ -20,6 +20,8 @@ import {
   GraduationCap,
   Wrench,
   Percent,
+  Moon,
+  Shirt,
 } from "lucide-react";
 import { formatMinor } from "../shared/money";
 import type { Edition, ProductType, PublicSettings } from "../shared/types";
@@ -44,32 +46,36 @@ interface HomeStorefrontProps {
   onOpenCustomRequest: () => void;
 }
 
-const CATEGORIES: Array<{
-  key: ProductType | "offers";
+const CLOTHING_SECTIONS: Array<{
+  key: string;
   ar: string;
   en: string;
-  image?: string;
   icon: typeof BookOpen;
+  test: (ed: Edition) => boolean;
 }> = [
-  { key: "ebook", ar: "كتب", en: "Books", image: CAT_EBOOKS, icon: BookOpen },
   {
-    key: "template",
-    ar: "قوالب",
-    en: "Templates",
-    image: CAT_TEMPLATES,
+    key: "nightwear",
+    ar: "قمصان نوم",
+    en: "Nightwear",
+    icon: Moon,
+    test: (ed) => /قميص نوم|بيجامة|بيجاما|بيبي دول|لانجيري|روب|كيمونو|توب حمالات|دانتيل|بادي/.test(ed.title),
+  },
+  { key: "men", ar: "رجالي", en: "Men", icon: Shirt, test: (ed) => /رجالي/.test(ed.title) },
+  {
+    key: "kids",
+    ar: "أطفال",
+    en: "Kids",
+    icon: Sparkles,
+    test: (ed) => /أطفال|ولادي|بناتي/.test(ed.title),
+  },
+  {
+    key: "daywear",
+    ar: "خروج وبيتي",
+    en: "Daywear",
     icon: LayoutGrid,
+    test: (ed) =>
+      !/قميص نوم|بيجامة|بيجاما|بيبي دول|لانجيري|روب|كيمونو|توب حمالات|دانتيل|بادي|رجالي|أطفال|ولادي|بناتي/.test(ed.title),
   },
-  { key: "bundle", ar: "حزم", en: "Bundles", image: CAT_BUNDLES, icon: Package },
-  {
-    key: "social_pack",
-    ar: "حزم سوشيال",
-    en: "Social Packs",
-    image: CAT_SOCIAL,
-    icon: Share2,
-  },
-  { key: "course", ar: "كورسات", en: "Courses", icon: GraduationCap },
-  { key: "digital", ar: "أدوات", en: "Tools", icon: Wrench },
-  { key: "offers", ar: "عروض", en: "Offers", icon: Percent },
 ];
 
 const HERO_SLIDES = [
@@ -141,10 +147,8 @@ export function HomeStorefront({
       ed.title.toLowerCase().includes(q) ||
       (ed.titleEn || "").toLowerCase().includes(q) ||
       (ed.description || "").toLowerCase().includes(q);
-    const matchesCat =
-      activeCategory === "all" ||
-      activeCategory === "offers" ||
-      ed.type === activeCategory;
+    const section = CLOTHING_SECTIONS.find((item) => item.key === activeCategory);
+    const matchesCat = activeCategory === "all" || !section || section.test(ed);
     return matchesQuery && matchesCat;
   });
 
@@ -335,7 +339,7 @@ export function HomeStorefront({
           ref={catScrollRef}
           className="no-scrollbar flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory"
         >
-          {CATEGORIES.map((cat) => {
+          {CLOTHING_SECTIONS.map((cat) => {
             const Icon = cat.icon;
             const selected = activeCategory === cat.key;
             return (
