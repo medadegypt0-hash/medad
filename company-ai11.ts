@@ -970,10 +970,42 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
     merchCounts[shelfClass] += 1;
   }
   const nightShare = liveEditions.length > 0 ? merchCounts.nightwear / liveEditions.length : 0;
+  const capBlocksNightwear = nightShare >= 0.5;
   const underCap = choicePool.filter(
-    (candidate) => !(nightShare >= 0.5 && candidate.merchClass === "nightwear")
+    (candidate) => !(capBlocksNightwear && candidate.merchClass === "nightwear")
   );
-  const shelf = underCap.length > 0 ? underCap : choicePool;
+  // The non-nightwear shelf pool, counted from what is still unpublished and in stock.
+  const otherPoolRemaining = fresh.filter(
+    (candidate) => candidate.source === "msweq-catalogue" && candidate.merchClass !== "nightwear"
+  ).length;
+  const shelfReport = {
+    nightwear: merchCounts.nightwear,
+    women_other: merchCounts.women_other,
+    men: merchCounts.men,
+    kids: merchCounts.kids,
+    published: liveEditions.length,
+    otherPoolRemaining,
+    capBlocksNightwear,
+  };
+  if (underCap.length === 0) {
+    // Never fall back to nightwear to keep the shelf filling. Stop, and say what is left.
+    const reason = `مخزون الرف غير الليلي خلص: فاضي ${otherPoolRemaining} منتج غير ليلي لسه ما اتنشرش، والقبعة بتمنع الليلي.`;
+    await finishTask(scoutTask, { status: "blocked", blockedReason: reason });
+    await finishTask(ceoTask, { status: "blocked", blockedReason: reason });
+    run.status = "blocked";
+    run.summaryAr = reason;
+    run.blockedOn.push("shelf_pool_exhausted");
+    await setDoc(RUNS, run.id, run as unknown as Record<string, unknown>);
+    await setDoc(STATE, STATE_ID, {
+      lastRunAt: run.at,
+      lastRunId: run.id,
+      lastSummary: reason,
+      blockedOn: run.blockedOn,
+      shelf: shelfReport,
+    });
+    return run;
+  }
+  const shelf = underCap;
   step(
     "scout",
     "shelf-mix",
@@ -1327,6 +1359,7 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
     lastSummary: summary,
     awaitingOwner: run.awaitingOwner,
     blockedOn: run.blockedOn,
+    shelf: shelfReport,
   });
   return run;
 }
