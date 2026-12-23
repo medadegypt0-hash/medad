@@ -414,6 +414,8 @@ export function OwnerStudioView({
   const [notifications, setNotifications] = useState<NotificationPayload | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
   const [amunTitle, setAmunTitle] = useState("");
+  const [amunPhase, setAmunPhase] = useState<"idle" | "running" | "slow">("idle");
+  const [amunResult, setAmunResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [amunBrief, setAmunBrief] = useState("");
   const [editions, setEditions] = useState<EditionOption[]>([]);
   const [academy, setAcademy] = useState<AcademyScript[]>([]);
@@ -521,6 +523,36 @@ export function OwnerStudioView({
       (item) => item.status === "pending_approval" || item.status === "draft"
     ).length;
   }, [queue]);
+
+  const sendAmunRequest = async () => {
+    const title = amunTitle.trim();
+    if (!title || amunPhase !== "idle") return;
+    setAmunPhase("running");
+    setAmunResult(null);
+    const slowTimer = window.setTimeout(() => setAmunPhase("slow"), 90_000);
+    try {
+      const result = await postJson<{ message?: string; briefId?: string; forwarded?: boolean }>(
+        "/api/owner/product-request",
+        token,
+        { title, brief: amunBrief }
+      );
+      setAmunResult({
+        ok: result.forwarded !== false,
+        text: result.message ?? "الطلب اتسجل عند مداد",
+      });
+      setAmunTitle("");
+      setAmunBrief("");
+      void loadNotifications();
+    } catch (err) {
+      setAmunResult({
+        ok: false,
+        text: err instanceof Error ? err.message : "تعذر إرسال الطلب لآمون",
+      });
+    } finally {
+      window.clearTimeout(slowTimer);
+      setAmunPhase("idle");
+    }
+  };
 
   const decideInbox = (item: InboxItem, decision: "approve" | "reject") =>
     run(
@@ -698,33 +730,37 @@ export function OwnerStudioView({
               />
               <button
                 type="button"
-                disabled={!amunTitle.trim()}
-                onClick={() =>
-                  run(
-                    "amun-request",
-                    async () => {
-                      const result = await postJson<{ message?: string }>(
-                        "/api/owner/product-request",
-                        token,
-                        { title: amunTitle, brief: amunBrief }
-                      );
-                      setAmunTitle("");
-                      setAmunBrief("");
-                      await loadNotifications();
-                      setNotice(result.message ?? "الطلب اتسجل");
-                    },
-                    undefined
-                  )
-                }
+                disabled={!amunTitle.trim() || amunPhase !== "idle"}
+                onClick={() => void sendAmunRequest()}
                 className="midad-gold-btn inline-flex cursor-pointer items-center justify-center gap-1.5 px-4 py-2 font-ui text-[11px] font-bold disabled:opacity-50"
               >
-                <Send className={`h-3.5 w-3.5 ${busy === "amun-request" ? "animate-pulse" : ""}`} />
-                اطلب من آمون
+                <Send className={`h-3.5 w-3.5 ${amunPhase !== "idle" ? "animate-pulse" : ""}`} />
+                {amunPhase === "running"
+                  ? "بيشتغل…"
+                  : amunPhase === "slow"
+                    ? "آمون بياخد وقت…"
+                    : "اطلب من آمون"}
               </button>
             </div>
             <p className="mt-2 font-ui text-[10px] leading-4 text-[#8A93A5]">
               مداد مش بيولّد منتجات. الطلب بيتسجل ويروح لآمون، ولما يرجع المنتج بينزل هنا جاهز.
             </p>
+            {amunPhase === "slow" ? (
+              <p className="mt-2 rounded-[10px] border border-[rgba(232,199,102,0.35)] bg-[rgba(232,199,102,0.08)] px-3 py-2 font-ui text-[11px] leading-5 text-[#E8C766]">
+                آمون بياخد وقت، الطلب اتسجل وهرجعلك.
+              </p>
+            ) : null}
+            {amunResult ? (
+              <p
+                className={`mt-2 rounded-[10px] border px-3 py-2 font-ui text-[11px] leading-5 ${
+                  amunResult.ok
+                    ? "border-[rgba(123,216,143,0.35)] bg-[rgba(123,216,143,0.08)] text-[#CDEBD5]"
+                    : "border-[rgba(226,125,125,0.35)] bg-[rgba(226,125,125,0.08)] text-[#F0C9C9]"
+                }`}
+              >
+                {amunResult.text}
+              </p>
+            ) : null}
           </Card>
           <ContentTab
           queue={queue}
