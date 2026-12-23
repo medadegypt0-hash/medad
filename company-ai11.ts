@@ -1764,6 +1764,12 @@ export function mountCompany(app: Express): void {
       const agents = await listCollection<CompanyAgent>(AGENTS, 50).catch(() => []);
       const tasks = await listCollection<CompanyTask>(TASKS, 200).catch(() => []);
       const products = await listCollection<CompanyProduct>(PRODUCTS, 100).catch(() => []);
+      // Real orders only: test and owner orders never count, here or in demand. Codes and counts only, no customer data.
+      const orders = await listCollection<Record<string, unknown>>("orders", 100).catch(() => []);
+      const realOrders = orders.filter((order) => !isTestOrder(order));
+      const openOrders = realOrders.filter((order) =>
+        ["pending_review", "awaiting_transfer", "paid"].includes(String(order.status ?? ""))
+      );
       res.json({
         ok: true,
         company: "MIDAD AI COMPANY",
@@ -1782,6 +1788,12 @@ export function mountCompany(app: Express): void {
           tootRadar: Boolean(String(process.env.TOOT_RADAR_KEY ?? "").trim()),
           gemini: Boolean(String(process.env.GEMINI_API_KEY ?? "").trim()),
           bosta: Boolean(String(process.env.BOSTA_API_KEY ?? "").trim()),
+        },
+        orders: {
+          real: realOrders.length,
+          open: openOrders.length,
+          pendingReview: realOrders.filter((order) => order.status === "pending_review").length,
+          openCodes: openOrders.slice(0, 5).map((order) => String(order.code ?? "")),
         },
         state: state ?? null,
       });
