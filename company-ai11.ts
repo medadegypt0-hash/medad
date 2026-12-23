@@ -1583,7 +1583,7 @@ export async function writeCatalogueEntry(
     type: "digital",
     title: listing.title,
     titleEn: listing.title,
-    subtitle: `الدفع عند الاستلام — التوصيل من ٢ لـ ٣ أيام · ${formatEGP(listing.priceEGPMinor)}`,
+    subtitle: `الدفع عند الاستلام — التوصيل من ٣ إلى ٥ أيام عمل، حسب المحافظة · ${formatEGP(listing.priceEGPMinor)}`,
     description: listing.description,
     descriptionEn: listing.description,
     language: "ar",
@@ -1605,7 +1605,7 @@ export async function writeCatalogueEntry(
     },
     status: product.verdict === "go" ? "published" : "ready",
     physical: true,
-    paymentFlow: "transfer_then_ship",
+    paymentFlow: "cod",
     priceEGPMinor: listing.priceEGPMinor,
     priceUSDMinor: 0,
     slug,
@@ -1632,7 +1632,7 @@ export async function writeCatalogueEntry(
       type: "digital",
       title: listing.title,
       titleEn: listing.title,
-      subtitle: `الدفع عند الاستلام — التوصيل من ٢ لـ ٣ أيام · ${formatEGP(listing.priceEGPMinor)}`,
+      subtitle: `الدفع عند الاستلام — التوصيل من ٣ إلى ٥ أيام عمل، حسب المحافظة · ${formatEGP(listing.priceEGPMinor)}`,
       description: listing.description,
       priceEGPMinor: listing.priceEGPMinor,
       priceUSDMinor: 0,
@@ -1647,7 +1647,7 @@ export async function writeCatalogueEntry(
       status: "published",
       physical: true,
       family: product.merchClass ?? classifyMerch(listing.title, product.category),
-      paymentFlow: "transfer_then_ship",
+      paymentFlow: "cod",
       createdAt: now,
       updatedAt: now,
     });
@@ -1974,7 +1974,35 @@ export function mountCompany(app: Express): void {
     sendError(res, err);
   }
 });
-app.post("/api/company/edition/:slug/unpublish", requireOwnerOrKey, async (req: Request, res: Response) => {
+// One-off data repair: no published edition may keep the old transfer flow or the old delivery line.
+  app.post("/api/company/editions/migrate", requireOwnerOrKey, async (_req: Request, res: Response) => {
+    try {
+      const editions = await listCollection<Record<string, unknown>>("editions", 100).catch(() => []);
+      const updated: string[] = [];
+      for (const edition of editions) {
+        const slug = String(edition.slug ?? edition._id ?? "").trim();
+        if (!slug || String(edition.status ?? "") !== "published") continue;
+        const price = Number(edition.priceEGPMinor ?? 0);
+        const legacySubtitle = String(edition.subtitle ?? "");
+        const patch: Record<string, unknown> = {
+          paymentFlow: "cod",
+          physical: true,
+          format: "توصيل لكل مصر",
+          downloadPath: "",
+          updatedAt: nowIso(),
+        };
+        if (/تحويل|إنستاباي|٢ لـ ٣/.test(legacySubtitle) && price > 0) {
+          patch.subtitle = `الدفع عند الاستلام — التوصيل من ٣ إلى ٥ أيام عمل، حسب المحافظة · ${formatEGP(price)}`;
+        }
+        await setDoc("editions", slug, patch, { merge: true });
+        updated.push(slug);
+      }
+      res.json({ ok: true, scanned: editions.length, updated: updated.length, slugs: updated });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+  app.post("/api/company/edition/:slug/unpublish", requireOwnerOrKey, async (req: Request, res: Response) => {
     try {
       const slug = String(req.params.slug || "").trim();
       if (!slug) {
