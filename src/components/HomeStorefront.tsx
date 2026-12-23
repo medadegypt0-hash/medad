@@ -26,12 +26,12 @@ import {
 import { formatMinor } from "../shared/money";
 import type { Edition, ProductType, PublicSettings } from "../shared/types";
 
-const HERO_IMAGE = "/src/assets/images/hero_midad_library_1797801710185.jpg";
+const HERO_IMAGE = "https://msweq.com/media/products/2026/11/0300-1.jpg";
 const CAT_EBOOKS = "/src/assets/images/cat_ebooks_1797801710076.jpg";
 const CAT_TEMPLATES = "/src/assets/images/cat_templates_1797801710302.jpg";
 const CAT_BUNDLES = "/src/assets/images/cat_bundles_1797801711430.jpg";
 const CAT_SOCIAL = "/src/assets/images/cat_social_packs_1797801709456.jpg";
-const SERVICE_BANNER = "/src/assets/images/service_custom_branding_1797801710705.jpg";
+const SERVICE_BANNER = "https://msweq.com/media/products/2026/11/1237-1.jpg";
 
 interface HomeStorefrontProps {
   lang: "ar" | "en";
@@ -170,6 +170,7 @@ export function HomeStorefront({
             alt={lang === "ar" ? "متجر مداد للملابس" : "MIDAD clothing store"}
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover"
+            style={{ objectPosition: "center 30%" }}
           />
           {/* Navy gradient scrim from inline-start */}
           <div
