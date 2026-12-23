@@ -752,17 +752,25 @@ async function listQueue(collection: string): Promise<QueueRow[]> {
 /* AMUN bridge: MIDAD never makes a product, it asks AMUN to make one  */
 /* ------------------------------------------------------------------ */
 
-export async function requestProductFromAmun(payload: Record<string, unknown>): Promise<{
+export async function requestProductFromAmun(payload: {
+  topic: string;
+  problem?: string;
+}): Promise<{
   queued: boolean;
   forwarded: boolean;
   requestId: string;
+  briefId?: string;
+  duplicate?: boolean;
   message: string;
 }> {
   const requestId = newId("amun_req");
-  const record = {
+  const topic = String(payload.topic ?? "").trim().slice(0, 400);
+  const problem = String(payload.problem ?? "").trim().slice(0, 900);
+  const record: Record<string, unknown> = {
     id: requestId,
     status: "queued",
-    payload,
+    topic,
+    problem,
     createdAt: new Date().toISOString(),
   };
   if (getCredentialsStatus() !== "missing") {
@@ -773,7 +781,14 @@ export async function requestProductFromAmun(payload: Record<string, unknown>): 
     }
   }
   const base = (process.env.AMUN_API_URL ?? "").trim();
-  const key = (process.env.AMUN_API_KEY ?? "").trim();
+  // AMUN_API_KEY is the documented name; the shared key may already live on this
+  // service under AMUN_PUBLISH_KEY / AMUN_FACTORY_KEY, so accept those as fallbacks.
+  const key = (
+    process.env.AMUN_API_KEY ||
+    process.env.AMUN_PUBLISH_KEY ||
+    process.env.AMUN_FACTORY_KEY ||
+    ""
+  ).trim();
   if (!base) {
     return {
       queued: true,
@@ -783,19 +798,29 @@ export async function requestProductFromAmun(payload: Record<string, unknown>): 
         "الطلب اتسجل في مداد. التوليد مسؤولية آمون، وربط آمون لسه محتاج AMUN_API_URL و AMUN_API_KEY على السيرفر.",
     };
   }
+  // AMUN's factory contract: topic is required (3+ chars), problem carries the brief.
+  // briefId is derived from topic, so the same topic returns the same product.
+  const requestBody: Record<string, unknown> = { topic };
+  if (problem) requestBody.problem = problem;
   try {
-    const res = await fetch(`${base.replace(/\/+$/, "")}/api/amun/product-requests`, {
+    const res = await fetch(`${base.replace(/\/+$/, "")}/api/factory/engine/generate`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...(key ? { "x-amun-key": key } : {}),
       },
-      body: JSON.stringify(record),
+      body: JSON.stringify(requestBody),
     });
-    if (res.ok) {
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.ok && data.ok === true) {
+      const briefId = typeof data.briefId === "string" ? data.briefId : undefined;
+      const duplicate = data.duplicate === true;
       if (getCredentialsStatus() !== "missing") {
         try {
-          await patchDoc("amun_requests", requestId, { status: "sent_to_amun" });
+          await patchDoc("amun_requests", requestId, {
+            status: duplicate ? "duplicate_in_amun" : "sent_to_amun",
+            ...(briefId ? { briefId } : {}),
+          });
         } catch {
           /* ignore */
         }
@@ -804,18 +829,36 @@ export async function requestProductFromAmun(payload: Record<string, unknown>): 
         queued: false,
         forwarded: true,
         requestId,
-        message: "الطلب راح لآمون — آمون هيصنع المنتج ومداد هيستقبله جاهز.",
+        ...(briefId ? { briefId } : {}),
+        duplicate,
+        message: duplicate
+          ? "آمون عنده منتج بنفس الموضوع بالفعل — رجّع الـ brief الموجود بدل ما يتصنع تاني."
+          : "آمون استلم الطلب وبدأ يصنع المنتج — مداد هيستقبله جاهز.",
       };
     }
+    const code = String(data.error ?? data.code ?? "");
+    const reasons: Record<string, string> = {
+      BAD_KEY: "المفتاح مرفوض من آمون (BAD_KEY) — راجع AMUN_API_KEY هنا وAMUN_PUBLISH_KEY عند آمون.",
+      KEY_NOT_CONFIGURED: "آمون مش حاطط المفتاح عنده (KEY_NOT_CONFIGURED).",
+      BAD_TOPIC: "آمون رفض الموضوع (BAD_TOPIC) — لازم ٣ حروف على الأقل.",
+      BAD_BRIEF: "آمون رفض الوصف (BAD_BRIEF).",
+    };
+    return {
+      queued: true,
+      forwarded: false,
+      requestId,
+      message:
+        reasons[code] ??
+        `آمون رد بـ ${res.status}${code ? ` (${code})` : ""} — الطلب محفوظ في مداد ومحتاج مراجعة.`,
+    };
   } catch {
-    /* fall through to queued */
+    return {
+      queued: true,
+      forwarded: false,
+      requestId,
+      message: "آمون مش متاح دلوقتي. الطلب محفوظ في مداد ومستني آمون يرجع.",
+    };
   }
-  return {
-    queued: true,
-    forwarded: false,
-    requestId,
-    message: "آمون مش متاح دلوقتي. الطلب محفوظ في مداد ومستني آمون يرجع.",
-  };
 }
 
 export function mountOwnerStudio(app: Express): void {
@@ -1032,13 +1075,13 @@ export function mountOwnerStudio(app: Express): void {
   app.post("/api/owner/product-request", requireOwner, async (req: Request, res: Response) => {
     try {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const title = String(body.title || "").trim().slice(0, 160);
+      const title = String(body.title || "").trim().slice(0, 400);
       const brief = String(body.brief || "").trim().slice(0, 1200);
-      if (!title) {
-        res.status(400).json({ error: "اكتب اسم المنتج المطلوب من آمون" });
+      if (title.length < 3) {
+        res.status(400).json({ error: "اكتب اسم المنتج — ٣ حروف على الأقل (آمون بيرفض أقل من كده)" });
         return;
       }
-      const result = await requestProductFromAmun({ title, brief, source: "medad-studio" });
+      const result = await requestProductFromAmun({ topic: title, problem: brief });
       await recordStudioEvent("amun_request", `طلب منتج من آمون: «${title}»`, {
         kind: "amun_request",
         requestId: result.requestId,
