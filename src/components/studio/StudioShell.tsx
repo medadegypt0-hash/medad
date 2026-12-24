@@ -23,6 +23,7 @@ export function StudioShell({
     { path: "/app/today", ar: "اليوم", en: "Today" },
     { path: "/app/orders", ar: "الطلبات", en: "Orders" },
     { path: "/app/products", ar: "المنتجات", en: "Products" },
+    { path: "/app/files", ar: "ملفات الإصدارات", en: "Edition files" },
     { path: "/app/copilot", ar: "مساعد الردود", en: "Reply Copilot" },
     { path: "/app/settings", ar: "الإعدادات", en: "Settings" },
   ];
