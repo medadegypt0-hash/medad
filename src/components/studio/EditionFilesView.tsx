@@ -138,11 +138,11 @@ export function EditionFilesView({ lang, token, credentialsMissing }: EditionFil
 
           <label className="block">
             <span className="mb-1.5 block font-ui text-[11px] text-[#C9C3B6]">
-              {ar ? "الملف (PDF)" : "File (PDF)"}
+              {ar ? "الملف (PDF أو ZIP)" : "File (PDF or ZIP)"}
             </span>
             <input
               type="file"
-              accept="application/pdf"
+              accept="application/pdf,application/zip"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               className="w-full cursor-pointer rounded-[10px] border border-[rgba(212,175,55,0.2)] bg-[#131A28] px-4 py-2.5 text-[12px] text-[#C9C3B6] file:me-3 file:cursor-pointer file:rounded-[8px] file:border-0 file:bg-[#D4AF37] file:px-3 file:py-1.5 file:font-ui file:text-[11px] file:text-[#070A12]"
             />
