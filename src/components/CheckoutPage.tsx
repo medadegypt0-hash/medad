@@ -175,8 +175,13 @@ export function CheckoutPage({
     const okName = validateName(name);
     const okContact = validateContact(contact);
     if (!okName || !okContact) return;
-    if (!governorate) {
+    const physical = (edition as { physical?: boolean } | null)?.physical === true;
+    if (physical && !governorate) {
       setGovernorateErr("اختر المحافظة لحساب الشحن.");
+      return;
+    }
+    if (!physical && method !== "card" && !receiptUrl) {
+      setReceiptErr("ارفع صورة التحويل قبل تأكيد الطلب.");
       return;
     }
 
@@ -190,9 +195,9 @@ export function CheckoutPage({
         customerContact: contact,
         customerEmail: email,
         customerPhone: contact,
-        governorate,
-        paymentMethod: "cod",
-        receiptUrl: undefined,
+        governorate: physical ? governorate : "",
+        paymentMethod: physical ? "cod" : method,
+        receiptUrl: physical ? undefined : receiptUrl || undefined,
         discountCode: appliedDiscountCode || undefined,
       });
       if (!created.ok) {
@@ -231,8 +236,13 @@ export function CheckoutPage({
     );
   }
 
-  const shippingMinor = shippingFeeForGovernorate(governorate);
+  // Physical catalogue products pay cash to the courier. Everything else is a file: the buyer
+  // transfers on InstaPay or a wallet, uploads the receipt, and the order waits for approval.
+  const isPhysicalEdition = (edition as { physical?: boolean } | null)?.physical === true;
+  const shippingMinor = isPhysicalEdition ? shippingFeeForGovernorate(governorate) : 0;
   const totalMinor = edition.priceEGPMinor - (appliedDiscountCode ? discountAmountMinor : 0) + shippingMinor;
+  const transferHandle = method === "wallet" ? settings.walletNumber?.trim() : method === "bank" ? settings.bankNote?.trim() : settings.instapayHandle?.trim();
+  const digitalMethodAvailable = hasInstapay || hasWallet || hasBank;
 
   return (
     <main className="mx-auto max-w-[1200px] px-5 py-8">
@@ -306,6 +316,7 @@ export function CheckoutPage({
               />
             </label>
 
+            {isPhysicalEdition && (
             <label className="block">
               <span className="mb-1.5 block font-ui text-[11px] text-[#C9C3B6]">
                 المحافظة (لحساب الشحن)
@@ -330,23 +341,109 @@ export function CheckoutPage({
                 الشحن بيتحسب حسب المحافظة ويُدفع للمندوب عند الاستلام: {shippingSummaryAr()}
               </p>
             </label>
+            )}
 
             <p className="text-[12px] text-[#8A93A5]">
-              بنتصل بك على الرقم ده لتأكيد المقاس والعنوان قبل الشحن.
+              {isPhysicalEdition
+                ? "بنتصل بك على الرقم ده لتأكيد المقاس والعنوان قبل الشحن."
+                : "بنستخدم الرقم ده لو احتجنا نأكد التحويل. الملف بيوصلك على رابط تحميل محمي بعد اعتماد الدفع."}
             </p>
           </section>
 
-          {/* Panel 2 — الدفع عند الاستلام */}
+          {/* Panel 2 — الدفع */}
           <section className="midad-card space-y-3 p-6">
             <h2 className="font-display text-[20px] font-bold text-[#F2EDE3]">
-              2. الدفع عند الاستلام
+              {isPhysicalEdition ? "2. الدفع عند الاستلام" : "2. الدفع"}
             </h2>
+            {isPhysicalEdition ? (
             <div className="rounded-[10px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 py-3 text-[13px] leading-[1.8] text-[#E8C766]">
               مش محتاج تحوّل أي مبلغ دلوقتي. بتدفع كاش للمندوب لما الطلب يوصلك: سعر المنتج + الشحن حسب المحافظة.
             </div>
+            ) : (
+            <div className="space-y-3">
+              {digitalMethodAvailable ? (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {hasInstapay && (
+                      <button type="button" onClick={() => { setMethod("instapay"); setReceiptErr(null); }}
+                        className={`cursor-pointer rounded-[10px] border px-4 py-2 font-ui text-[12px] ${method === "instapay" ? "border-[#D4AF37] text-[#D4AF37]" : "border-[rgba(212,175,55,0.25)] text-[#C9C3B6]"}`}>
+                        إنستاباي
+                      </button>
+                    )}
+                    {hasWallet && (
+                      <button type="button" onClick={() => { setMethod("wallet"); setReceiptErr(null); }}
+                        className={`cursor-pointer rounded-[10px] border px-4 py-2 font-ui text-[12px] ${method === "wallet" ? "border-[#D4AF37] text-[#D4AF37]" : "border-[rgba(212,175,55,0.25)] text-[#C9C3B6]"}`}>
+                        محفظة إلكترونية
+                      </button>
+                    )}
+                    {hasBank && (
+                      <button type="button" onClick={() => { setMethod("bank"); setReceiptErr(null); }}
+                        className={`cursor-pointer rounded-[10px] border px-4 py-2 font-ui text-[12px] ${method === "bank" ? "border-[#D4AF37] text-[#D4AF37]" : "border-[rgba(212,175,55,0.25)] text-[#C9C3B6]"}`}>
+                        تحويل بنكي
+                      </button>
+                    )}
+                  </div>
+                  <div className="rounded-[10px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 py-3 text-[13px] leading-[1.8] text-[#E8C766]">
+                    حوّل {formatMinor(totalMinor, "EGP")} ج.م على {method === "wallet" ? "المحفظة" : method === "bank" ? "الحساب" : "إنستاباي"}:{" "}
+                    <span className="tabular-nums font-semibold">{transferHandle || "—"}</span>
+                    {transferHandle && (
+                      <button type="button" onClick={() => { navigator.clipboard?.writeText(transferHandle); setCopiedKey("handle"); window.setTimeout(() => setCopiedKey(null), 1800); }}
+                        className="ms-2 cursor-pointer text-[11px] text-[#D4AF37] underline underline-offset-4">
+                        {copiedKey === "handle" ? "تم النسخ" : "نسخ"}
+                      </button>
+                    )}
+                  </div>
+                  <label className="block">
+                    <span className="mb-1.5 block font-ui text-[11px] text-[#C9C3B6]">
+                      ارفع صورة التحويل
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        setReceiptErr(null);
+                        if (!file) return;
+                        if (file.size > 260_000) {
+                          setReceiptErr("الصورة كبيرة. صوّرها تاني بجودة أقل أو ابعتلنا على واتساب.");
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const url = String(reader.result || "");
+                          if (url.length > 380_000) {
+                            setReceiptErr("الصورة كبيرة. صوّرها تاني بجودة أقل.");
+                            return;
+                          }
+                          setReceiptUrl(url);
+                          setReceiptBytes(file.size);
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                      className="w-full cursor-pointer rounded-[10px] border border-[rgba(212,175,55,0.2)] bg-[#131A28] px-4 py-2.5 text-[12px] text-[#C9C3B6] file:me-3 file:cursor-pointer file:rounded-[8px] file:border-0 file:bg-[#D4AF37] file:px-3 file:py-1.5 file:font-ui file:text-[11px] file:text-[#070A12]"
+                    />
+                    {receiptUrl && (
+                      <p className="mt-1.5 text-[11px] text-[#D4AF37]">
+                        تم رفع الصورة ({Math.max(1, Math.round(receiptBytes / 1024))} كيلوبايت)
+                      </p>
+                    )}
+                    {receiptErr && <p className="mt-1 text-[11px] text-[#E8C766]">{receiptErr}</p>}
+                  </label>
+                  <p className="text-[12px] leading-[1.8] text-[#8A93A5]">
+                    أول ما نعتمد التحويل، الملف بيبقى متاح على رابط تحميل محمي بنفس كود الطلب.
+                  </p>
+                </>
+              ) : (
+                <div className="rounded-[10px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 py-3 text-[13px] text-[#E8C766]">
+                  الدفع مش مفعّل على المتجر دلوقتي. كلمنا على واتساب ونرتّبها معاك.
+                </div>
+              )}
+            </div>
+            )}
             <ul className="space-y-2 text-[13px] leading-[1.8] text-[#C9C3B6]">
-              <li>بنتصل بك على الرقم اللي فوق لتأكيد المقاس والعنوان قبل الشحن.</li>
-              <li>التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة.</li>
+              {isPhysicalEdition && <li>بنتصل بك على الرقم اللي فوق لتأكيد المقاس والعنوان قبل الشحن.</li>}
+              {isPhysicalEdition && <li>التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة.</li>}
+              {!isPhysicalEdition && <li>الملف بيوصلك على رابط تحميل محمي بعد اعتماد الدفع — مفيش شحن ومفيش مندوب.</li>}
               <li>لو عندك أي استفسار عن الطلب، كلمنا على نفس الرقم.</li>
               <li>
                 <button
@@ -426,12 +523,14 @@ export function CheckoutPage({
                   </span>
                 </div>
               )}
+              {isPhysicalEdition && (
               <div className="flex justify-between text-[#C9C3B6]">
                 <span>الشحن {governorate ? `(${governorate})` : "(حسب المحافظة)"}</span>
                 <span className="tabular-nums">
                   {governorate ? `${formatMinor(shippingMinor, "EGP")} ج.م` : "—"}
                 </span>
               </div>
+              )}
               <div className="flex justify-between border-t border-[rgba(212,175,55,0.2)] pt-3">
                 <span className="font-semibold text-[#F2EDE3]">الإجمالي</span>
                 <span className="tabular-nums text-[20px] font-bold text-[#D4AF37]">
