@@ -181,9 +181,13 @@ export function EditionPage({
   }
 
   const meta = PRODUCT_TYPE_META[edition.type];
-  const deliveryLine = settings.deliveryTimeNote?.trim()
-    ? settings.deliveryTimeNote.trim()
-    : "التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة";
+  // The settings note is a shipping promise. It belongs on physical products only: a PDF must
+  // not sit under "3 to 5 working days".
+  const deliveryLine = !isPhysicalEdition
+    ? ""
+    : settings.deliveryTimeNote?.trim()
+      ? settings.deliveryTimeNote.trim()
+      : "التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة";
 
   const related = allEditions
     .filter((e) => e.slug !== edition.slug && e.status === "published")
@@ -405,7 +409,9 @@ export function EditionPage({
                       ? "رابط تحميل محمي لملف الإصدار الرسمي بعد اعتماد الدفع."
                       : "Protected signed download link for the official edition file."}
               </p>
-              <p className="mt-3 text-[13px] text-[#D4AF37]">{deliveryLine}</p>
+              {deliveryLine ? (
+                <p className="mt-3 text-[13px] text-[#D4AF37]">{deliveryLine}</p>
+              ) : null}
             </div>
           </div>
         </section>
