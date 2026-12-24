@@ -40,6 +40,7 @@ import { PreparePublishView } from "./components/studio/PreparePublishView";
 import { OrdersQueueView } from "./components/studio/OrdersQueueView";
 import { CopilotView } from "./components/studio/CopilotView";
 import { SettingsView } from "./components/studio/SettingsView";
+import { EditionFilesView } from "./components/studio/EditionFilesView";
 import { OwnerStudioView } from "./components/studio/OwnerStudioView";
 
 export default function App() {
@@ -302,6 +303,12 @@ export default function App() {
                 products={products}
                 onRetry={loadStudioData}
                 onNavigate={navigate}
+              />
+            ) : path === "/app/files" ? (
+              <EditionFilesView
+                lang={lang}
+                token={idToken}
+                credentialsMissing={credentialsMissing}
               />
             ) : path === "/app/settings" ? (
               <SettingsView
