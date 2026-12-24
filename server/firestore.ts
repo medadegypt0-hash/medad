@@ -419,10 +419,25 @@ export async function deleteDoc(collection: string, docId: string): Promise<void
   }
 }
 
+// A 429 on LIST must not blank the storefront and must not turn into a retry storm:
+// back off for a growing window and let callers serve the last good copy meanwhile.
+let listThrottleUntil = 0;
+let listThrottleStep = 0;
+
+function noteListThrottle(): void {
+  listThrottleStep = Math.min(listThrottleStep + 1, 5);
+  const waitMs = Math.min(60_000 * Math.pow(2, listThrottleStep - 1), 15 * 60_000);
+  listThrottleUntil = Date.now() + waitMs;
+  console.error(`[firestore] LIST throttled, backing off ${Math.round(waitMs / 1000)}s`);
+}
+
 export async function listCollection<T = Record<string, unknown>>(
   collection: string,
   pageSize = 50
 ): Promise<T[]> {
+  if (Date.now() < listThrottleUntil) {
+    throw new FirestoreRequestError("Firestore LIST failed (429)", 429, collection, "*");
+  }
   const { projectId, firestoreDatabaseId } = getFirestoreConfig();
   const token = await getAccessToken();
   const url = `${buildDocumentsBaseUrl(
@@ -435,6 +450,7 @@ export async function listCollection<T = Record<string, unknown>>(
     headers: { Authorization: `Bearer ${token}` },
   });
   if (res.status === 404) return [];
+  if (res.status === 429) noteListThrottle();
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     logFirestoreError("listCollection", collection, "*", res.status, text);
@@ -448,7 +464,52 @@ export async function listCollection<T = Record<string, unknown>>(
   const json = (await res.json()) as {
     documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
   };
+  listThrottleStep = 0;
+  listThrottleUntil = 0;
   return (json.documents ?? []).map((d) => decodeDocument<T>(d));
+}
+
+type ListCacheEntry = { at: number; data: unknown[] };
+const listCache = new Map<string, ListCacheEntry>();
+const listInFlight = new Map<string, Promise<unknown[]>>();
+
+/**
+ * Read-through cache for collection listings.
+ * Fresh within ttlMs, coalesces concurrent callers, and on any error serves the
+ * last good copy instead of failing the request. Only use it where slightly old
+ * data is acceptable (the public catalogue); never for money or order state.
+ */
+export async function listCollectionCached<T = Record<string, unknown>>(
+  collection: string,
+  pageSize = 50,
+  ttlMs = 60_000
+): Promise<T[]> {
+  const key = `${collection}:${pageSize}`;
+  const hit = listCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data as T[];
+  const pending = listInFlight.get(key);
+  if (pending) return (await pending) as T[];
+  const task = (async () => {
+    try {
+      const data = await listCollection<T>(collection, pageSize);
+      listCache.set(key, { at: Date.now(), data });
+      listThrottleStep = 0;
+      listThrottleUntil = 0;
+      return data;
+    } catch (err) {
+      if (hit) {
+        console.error(
+          `[firestore] list ${collection} failed, serving cached copy from ${new Date(hit.at).toISOString()}`
+        );
+        return hit.data as T[];
+      }
+      throw err;
+    } finally {
+      listInFlight.delete(key);
+    }
+  })();
+  listInFlight.set(key, task as Promise<unknown[]>);
+  return await task;
 }
 
 export interface SimpleFilter {
