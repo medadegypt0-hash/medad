@@ -55,6 +55,9 @@ export function OrderDonePage({
   const statusLabel = order
     ? ORDER_STATUS_LABELS[order.status]?.ar || order.status
     : "قيد المراجعة";
+  // COD is the physical flow. Anything paid by transfer is a digital file and must not be told
+  // that a courier will call and collect cash.
+  const isDigitalOrder = Boolean(order && order.paymentMethod && order.paymentMethod !== "cod");
 
   return (
     <main className="mx-auto max-w-[680px] px-5 py-12">
@@ -66,9 +69,17 @@ export function OrderDonePage({
         <h1 className="font-display text-[28px] font-bold text-[#F2EDE3]">
           تم تسجيل طلبك بنجاح
         </h1>
-        <p className="mt-2 text-[14px] leading-[1.8] text-[#C9C3B6]">
-          طلبك اتسجل. بنتصل بك على رقمك لتأكيد المقاس والعنوان قبل الشحن، والدفع كاش للمندوب عند الاستلام. احتفظ بكود الطلب التالي كمرجع دائم.
-        </p>
+        {isDigitalOrder ? (
+          <p className="mt-2 text-[14px] leading-[1.8] text-[#C9C3B6]">
+            طلبك اتسجل، وإحنا بنراجع التحويل. أول ما الدفع يتعتمد، الملف بيبقى متاح على رابط تحميل محمي
+            بنفس كود الطلب. احتفظ بالكود التالي كمرجع دائم.
+          </p>
+        ) : (
+          <p className="mt-2 text-[14px] leading-[1.8] text-[#C9C3B6]">
+            طلبك اتسجل. بنتصل بك على رقمك لتأكيد المقاس والعنوان قبل الشحن، والدفع كاش للمندوب عند
+            الاستلام. احتفظ بكود الطلب التالي كمرجع دائم.
+          </p>
+        )}
 
         {/* Order code in large tabular figures */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3 rounded-[12px] border border-[rgba(212,175,55,0.35)] bg-[#070A12] px-5 py-4">
