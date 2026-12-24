@@ -9,6 +9,7 @@ import {
   patchDoc,
   setDoc,
 } from "./server/firestore.ts";
+import { putEditionFileChunk } from "./server/editionFiles.ts";
 const AGENTS = "company_agents";
 const TASKS = "company_tasks";
 const PRODUCTS = "company_products";
@@ -535,7 +536,9 @@ export async function readCatalogue(): Promise<{
   importedAt: string;
   source: string;
 }> {
-  const doc = await getDoc<Record<string, unknown>>(CATALOGUE, CATALOGUE_ID).catch(() => null);
+  // getDoc already returns null for a missing document, so anything thrown here is a real read
+  // failure. Swallowing it made an unreadable catalogue look like an empty one.
+  const doc = await getDoc<Record<string, unknown>>(CATALOGUE, CATALOGUE_ID);
   const products = Array.isArray(doc?.products) ? (doc?.products as CatalogueProduct[]) : [];
   return {
     products,
@@ -662,7 +665,8 @@ function isTestOrder(order: Record<string, unknown>): boolean {
   return false;
 }
 async function readOwnOrderSignals(): Promise<{ lines: string[]; topSlug: string }> {
-  const orders = await listCollection<Record<string, unknown>>("orders", 100).catch(() => []);
+  // A failed read must not look like "no orders": that is how a real order gets missed.
+  const orders = await listCollection<Record<string, unknown>>("orders", 100);
   const counts = new Map<string, number>();
   for (const order of orders) {
     const slug = String(order.editionSlug ?? "");
@@ -876,7 +880,8 @@ export interface CompanyRun {
   summaryAr: string;
 }
 async function ensureAgents(): Promise<CompanyAgent[]> {
-  const existing = await listCollection<CompanyAgent>(AGENTS, 50).catch(() => []);
+  // A failed read must not look like "no agents yet": that re-seeds the whole org.
+  const existing = await listCollection<CompanyAgent>(AGENTS, 50);
   if (existing.length >= AGENT_SEED.length) return existing;
   for (const agent of AGENT_SEED) {
     await setDoc(AGENTS, agent.id, agent as unknown as Record<string, unknown>);
@@ -921,7 +926,9 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   const radar = await readRadarCandidates();
   const own = await readOwnOrderSignals();
   const seeds = seedCandidates();
-  const cataloguePool = await readCatalogueCandidates().catch(() => ({ items: [] as CompanyProduct[], note: "الكتالوج مش متاح" }));
+  // If the catalogue cannot be read the pass fails (safePass logs it and writes nothing);
+  // it must never continue on an empty pool.
+  const cataloguePool = await readCatalogueCandidates();
   const pool = [...cataloguePool.items, ...radar.items, ...seeds];
   step(
     "scout",
@@ -940,26 +947,23 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
     own.lines.length > 0 ? "ok" : "skipped",
     own.lines.length > 0 ? own.lines.join(" · ") : "مفيش طلبات حقيقية في مداد لحد الآن"
   );
-  const previous = await listCollection<CompanyProduct>(PRODUCTS, 100).catch(() => []);
+  const previous = await listCollection<CompanyProduct>(PRODUCTS, 100);
   const triedNames = new Set(previous.map((p) => p.name));
-  let fresh = pool.filter((candidate) => !triedNames.has(candidate.name));
-  if (fresh.length < 2) {
-    const ideasText = await askGemini("اقترح ٣ منتجات فيزيائية تتباع في مصر بالدفع عند الاستلام، سعر بين 400 و1200 جنيه، هامش عالي، خفيفة الشحن. سطر لكل منتج: الاسم | سعر المورد بالجنيه | سعر البيع بالجنيه | سبب الطلب", 400);
-    for (const line of ideasText.split("\n").map((item) => item.trim()).filter(Boolean).slice(0, 3)) {
-      const parts = line.replace(/^[-*\d.\s]+/, "").split("|").map((part) => part.trim());
-      if (parts.length < 3 || !parts[0] || triedNames.has(parts[0])) continue;
-      const cost = Math.max(5000, Math.round(Number(parts[1].replace(/[^\d.]/g, "")) * 100) || 30000);
-      const sell = Math.max(cost * 2, Math.round(Number(parts[2].replace(/[^\d.]/g, "")) * 100) || Math.round(cost * 2.6));
-      fresh.push(priceCandidate({ ...seedCandidates()[0], id: `cp_ai_${Date.now().toString(36)}_${fresh.length}`, at: nowIso(), name: parts[0].slice(0, 120), category: "AI", evidence: `اقتراح من Gemini: ${parts.slice(3).join(" ") || "طلب موسمي"}`, demandScore: 64, supplierUnitEGPMinor: cost, sellPriceEGPMinor: sell, numbersAreAssumptions: true }));
-    }
-  }
+  const fresh = pool.filter((candidate) => !triedNames.has(candidate.name));
+  // No invented products. This store publishes only what the supplier catalogue actually has;
+  // when nothing there is left to try, the pass stops instead of generating an idea.
   const candidates = fresh.length > 0 ? fresh : pool;
   const priced = candidates.map((candidate) => priceCandidate(candidate));
   const goReady = priced.filter((candidate) => candidate.verdict === "go");
   const catalogueGo = goReady.filter((candidate) => candidate.source === "msweq-catalogue");
+  const cataloguePriced = priced.filter((candidate) => candidate.source === "msweq-catalogue");
   // A real catalogue product with a real supplier photo beats a guessed product with generated art.
-  const choicePool = catalogueGo.length > 0 ? catalogueGo : goReady.length > 0 ? goReady : priced;
-  const publishedEditions = await listCollection<Record<string, unknown>>("editions", 100).catch(() => []);
+  // Catalogue only: a candidate with no supplier behind it can never be published, so it never
+  // enters the choice pool. Radar and seed candidates stay signals, not products.
+  const choicePool = catalogueGo.length > 0 ? catalogueGo : cataloguePriced;
+  // The shelf mix is computed from this: a failed read used to look like "nothing is published",
+  // which zeroed the whole shelf report.
+  const publishedEditions = await listCollection<Record<string, unknown>>("editions", 100);
   const liveEditions = publishedEditions.filter((edition) => String(edition.status ?? "") === "published");
   const merchCounts: Record<MerchClass, number> = { nightwear: 0, women_other: 0, men: 0, kids: 0 };
   for (const edition of liveEditions) {
@@ -988,8 +992,12 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
     capBlocksNightwear,
   };
   if (underCap.length === 0) {
-    // Never fall back to nightwear to keep the shelf filling. Stop, and say what is left.
-    const reason = `مخزون الرف غير الليلي خلص: فاضي ${otherPoolRemaining} منتج غير ليلي لسه ما اتنشرش، والقبعة بتمنع الليلي.`;
+    // Never fall back to nightwear to keep the shelf filling, and never invent a product. Stop, and say what is left.
+    const reason =
+      cataloguePriced.length === 0
+        ? "مفيش منتج من كتالوج مسوّق جاهز للنشر: الدورة وقفت بدل ما تنشر منتج مش في الكتالوج."
+        : `مخزون الرف غير الليلي خلص: فاضي ${otherPoolRemaining} منتج غير ليلي لسه ما اتنشرش، والقبعة بتمنع الليلي.`;
+    if (cataloguePriced.length === 0) run.blockedOn.push("no_catalogue_candidate");
     await finishTask(scoutTask, { status: "blocked", blockedReason: reason });
     await finishTask(ceoTask, { status: "blocked", blockedReason: reason });
     run.status = "blocked";
@@ -1385,7 +1393,17 @@ async function safePass(trigger: "manual" | "tick"): Promise<CompanyRun | null> 
   }
 }
 export async function isCompanyDue(): Promise<boolean> {
-  const state = await getDoc<Record<string, unknown>>(STATE, STATE_ID).catch(() => null);
+  // A failed state read must not read as "never run": that would start a pass blind.
+  let state: Record<string, unknown> | null = null;
+  try {
+    state = await getDoc<Record<string, unknown>>(STATE, STATE_ID);
+  } catch (err) {
+    console.error(
+      "[company] state read failed, skipping this tick:",
+      err instanceof Error ? err.message : err
+    );
+    return false;
+  }
   const last = String(state?.lastRunAt ?? "");
   if (!last) return true;
   const lastMs = Date.parse(last);
@@ -1577,7 +1595,8 @@ export async function writeCatalogueEntry(
   const slug = product.slugOverride
     ? slugifyTitle(product.slugOverride).slice(0, 80)
     : `${slugifyTitle(product.name)}-${String(product.id).replace(/[^a-z0-9]/gi, "").slice(-4).toLowerCase()}`;
-  const existing = await getDoc<Record<string, unknown>>("products", id).catch(() => null);
+  // A failed read here would look like "new product" and overwrite an existing one.
+  const existing = await getDoc<Record<string, unknown>>("products", id);
   const doc = {
     id,
     type: "digital",
@@ -1780,7 +1799,7 @@ export async function runSelfTest(probe = false): Promise<{ ok: boolean; passed:
   } else {
     add("catalogue_write", "fail", catalogue.note);
   }
-  const strayEditions = await listCollection<Record<string, unknown>>("editions", 100).catch(() => []);
+  const strayEditions = await listCollection<Record<string, unknown>>("editions", 100);
   for (const edition of strayEditions.filter((row) => String(row.slug ?? "").startsWith("selftest-"))) {
     await deleteDoc("editions", String(edition.slug)).catch(() => undefined);
   }
@@ -1842,12 +1861,14 @@ export async function runSelfTest(probe = false): Promise<{ ok: boolean; passed:
 export function mountCompany(app: Express): void {
   app.get("/api/company/health", async (_req: Request, res: Response) => {
     try {
-      const state = await getDoc(STATE, STATE_ID).catch(() => null);
-      const agents = await listCollection<CompanyAgent>(AGENTS, 50).catch(() => []);
-      const tasks = await listCollection<CompanyTask>(TASKS, 200).catch(() => []);
-      const products = await listCollection<CompanyProduct>(PRODUCTS, 100).catch(() => []);
+      // Strict reads: an unreadable Firestore must not be reported as "ok, zero of everything".
+      // The handler's catch turns a read failure into an error response instead.
+      const state = await getDoc(STATE, STATE_ID);
+      const agents = await listCollection<CompanyAgent>(AGENTS, 50);
+      const tasks = await listCollection<CompanyTask>(TASKS, 200);
+      const products = await listCollection<CompanyProduct>(PRODUCTS, 100);
       // Real orders only: test and owner orders never count, here or in demand. Codes and counts only, no customer data.
-      const orders = await listCollection<Record<string, unknown>>("orders", 100).catch(() => []);
+      const orders = await listCollection<Record<string, unknown>>("orders", 100);
       const realOrders = orders.filter((order) => !isTestOrder(order));
       const openOrders = realOrders.filter((order) =>
         ["pending_review", "awaiting_transfer", "paid"].includes(String(order.status ?? ""))
@@ -1895,9 +1916,10 @@ export function mountCompany(app: Express): void {
   app.get("/api/company/board", async (_req: Request, res: Response) => {
     try {
       const agents = await ensureAgents();
-      const tasks = await listCollection<CompanyTask>(TASKS, 200).catch(() => []);
-      const products = await listCollection<CompanyProduct>(PRODUCTS, 100).catch(() => []);
-      const runs = await listCollection<CompanyRun>(RUNS, 20).catch(() => []);
+      // Strict reads: an unreadable Firestore must not render as an empty board.
+      const tasks = await listCollection<CompanyTask>(TASKS, 200);
+      const products = await listCollection<CompanyProduct>(PRODUCTS, 100);
+      const runs = await listCollection<CompanyRun>(RUNS, 20);
       const latest = runs.sort((a, b) => (b.at || "").localeCompare(a.at || ""))[0] ?? null;
       const open = tasks
         .filter((task) => task.status === "awaiting_owner")
@@ -1936,7 +1958,7 @@ export function mountCompany(app: Express): void {
   app.get("/api/company/tasks", requireOwnerOrKey, async (req: Request, res: Response) => {
     try {
       const status = String((req.query.status as string) ?? "").trim();
-      const tasks = await listCollection<CompanyTask>(TASKS, 200).catch(() => []);
+      const tasks = await listCollection<CompanyTask>(TASKS, 200);
       const filtered = status ? tasks.filter((task) => task.status === status) : tasks;
       res.json({ ok: true, count: filtered.length, tasks: filtered });
     } catch (err) {
@@ -1963,7 +1985,8 @@ export function mountCompany(app: Express): void {
     await setDoc("editions", slug, { coverImageUrl, previewImages, coverVerified: true, updatedAt: nowIso() }, { merge: true });
     const productId = String(edition.productId ?? "");
     if (productId) {
-      const product = await getDoc<CompanyProduct>(PRODUCTS, productId).catch(() => null);
+      // Strict: a failed read must not be reported as "nothing to update".
+      const product = await getDoc<CompanyProduct>(PRODUCTS, productId);
       if (product) {
         const listing = { ...(product.listing as Listing), images, imageKind: "supplier_catalogue" as const, coverVerified: true };
         await setDoc(PRODUCTS, productId, { ...product, listing } as unknown as Record<string, unknown>);
@@ -1977,7 +2000,8 @@ export function mountCompany(app: Express): void {
 // One-off data repair: no published edition may keep the old transfer flow or the old delivery line.
   app.post("/api/company/editions/migrate", requireOwnerOrKey, async (_req: Request, res: Response) => {
     try {
-      const editions = await listCollection<Record<string, unknown>>("editions", 100).catch(() => []);
+      // A write route must never run on a silently empty list and report success.
+      const editions = await listCollection<Record<string, unknown>>("editions", 100);
       const updated: string[] = [];
       for (const edition of editions) {
         const slug = String(edition.slug ?? edition._id ?? "").trim();
@@ -2002,6 +2026,83 @@ export function mountCompany(app: Express): void {
       sendError(res, err);
     }
   });
+  // Store a finished file (the designed PDF) in Firestore, one chunk per call, each well under
+  // the 4 MB body limit. The last chunk carries the checksum and writes the meta document.
+  app.post("/api/company/edition/:slug/file/chunk", requireOwnerOrKey, async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || "");
+      if (!/^[a-z0-9-]{3,80}$/.test(slug)) {
+        res.status(400).json({ error: "invalid slug" });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const index = Number(body.index);
+      const totalChunks = Number(body.totalChunks);
+      const data = typeof body.data === "string" ? body.data : "";
+      const checksum = String(body.checksum || "").trim().toLowerCase();
+      const bytes = Number(body.bytes);
+      const contentType = String(body.contentType || "application/pdf").slice(0, 80);
+      const filename = String(body.filename || `${slug}.pdf`).slice(0, 120);
+      if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 100) {
+        res.status(400).json({ error: "totalChunks must be 1..100" });
+        return;
+      }
+      if (!/^[0-9a-f]{64}$/.test(checksum)) {
+        res.status(400).json({ error: "checksum must be sha256 hex" });
+        return;
+      }
+      if (!Number.isInteger(bytes) || bytes < 1) {
+        res.status(400).json({ error: "bytes is required" });
+        return;
+      }
+      const edition = await getDoc<Record<string, unknown>>("editions", slug);
+      if (!edition) {
+        res.status(404).json({ error: "edition not found" });
+        return;
+      }
+      const saved = await putEditionFileChunk({
+        slug,
+        index,
+        totalChunks,
+        data,
+        checksum,
+        bytes,
+        contentType,
+        filename,
+        final: index === totalChunks - 1,
+      });
+      res.json({ ...saved, ok: true });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
+  // Attach the finished file's Cloudinary public id to an edition. The download route then
+  // verifies the order and redirects to a signed URL that expires in minutes.
+  app.post("/api/company/edition/:slug/file", requireOwnerOrKey, async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || "");
+      if (!/^[a-z0-9-]{3,80}$/.test(slug)) {
+        res.status(400).json({ error: "invalid slug" });
+        return;
+      }
+      const publicId = String((req.body as Record<string, unknown>)?.cloudinaryPublicId || "").trim();
+      if (!publicId || publicId.length > 200) {
+        res.status(400).json({ error: "cloudinaryPublicId is required" });
+        return;
+      }
+      const edition = await getDoc<Record<string, unknown>>("editions", slug);
+      if (!edition) {
+        res.status(404).json({ error: "edition not found" });
+        return;
+      }
+      await setDoc("editions", slug, { cloudinaryPublicId: publicId, updatedAt: nowIso() }, { merge: true });
+      res.json({ ok: true, slug, cloudinaryPublicId: publicId });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
   app.post("/api/company/edition/:slug/unpublish", requireOwnerOrKey, async (req: Request, res: Response) => {
     try {
       const slug = String(req.params.slug || "").trim();
