@@ -54,6 +54,8 @@ import {
 } from "./server/firestore.ts";
 import { generateProductDraft } from "./server/gemini.ts";
 import { mountEngine } from "./server/engine.ts";
+import { cloudinarySignedUrl } from "./server/cloudinary.ts";
+import { EditionFileError, readEditionFile } from "./server/editionFiles.ts";
 import { mountCompany } from "./company.ts";
 import { mountOwnerStudio, recordStudioEvent } from "./server/ownerStudio.ts";
 
@@ -269,6 +271,52 @@ async function handleSignedDownload(req: Request, res: Response): Promise<void> 
       return;
     }
 
+    // The finished file (the designed PDF) is stored in Firestore in chunks, so it survives
+    // deploys and needs no external host. The order check above is the gate; the checksum is
+    // verified before a single byte is sent.
+    try {
+      const stored = await readEditionFile(verified.slug);
+      await patchDoc("orders", order.code, {
+        downloadCount: Number(order.downloadCount ?? 0) + 1,
+        lastDownloadedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      res.setHeader("Content-Type", stored.meta.contentType || "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${stored.meta.filename || `${verified.slug}.pdf`}"`
+      );
+      res.setHeader("Content-Length", String(stored.buffer.byteLength));
+      res.setHeader("Cache-Control", "no-store");
+      res.end(stored.buffer);
+      return;
+    } catch (fileErr) {
+      if (fileErr instanceof EditionFileError && fileErr.code !== "file_missing") {
+        logRouteFail("/api/download", 409, `stored_file_${fileErr.code}`);
+        res.status(409).json({ error: "ملف الإصدار مش مكتمل حالياً. كلّمنا وهنبعتهولك." });
+        return;
+      }
+      // file_missing: fall through to the other delivery paths.
+    }
+
+    const editionDoc = await getDoc<Edition>("editions", verified.slug);
+    const cloudinaryPublicId = String(
+      (editionDoc as { cloudinaryPublicId?: string } | null)?.cloudinaryPublicId ?? ""
+    );
+    if (cloudinaryPublicId) {
+      const signed = cloudinarySignedUrl({ publicId: cloudinaryPublicId, resourceType: "raw", ttlSeconds: 300 });
+      if (signed) {
+        await patchDoc("orders", order.code, {
+          downloadCount: Number(order.downloadCount ?? 0) + 1,
+          lastDownloadedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        res.setHeader("Cache-Control", "no-store");
+        res.redirect(302, signed);
+        return;
+      }
+    }
+
     const pdfPath = resolveSafeDeliveryFile(verified.slug, `${verified.slug}.pdf`);
     const zipPath = resolveSafeDeliveryFile(verified.slug, `${verified.slug}.zip`);
     const coursePath = resolveSafeDeliveryFile(verified.slug, "course.json");
@@ -385,10 +433,6 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
     res.status(400).json({ ok: false, reason: "الاسم ووسيلة التواصل مطلوبان." });
     return;
   }
-  if (!governorate) {
-    res.status(400).json({ ok: false, reason: "اختر المحافظة لحساب الشحن." });
-    return;
-  }
   if (!["instapay", "wallet", "card", "bank", "cod"].includes(paymentMethod)) {
     res.status(400).json({ ok: false, reason: "وسيلة الدفع غير معروفة." });
     return;
@@ -411,6 +455,16 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
       res.status(404).json({ ok: false, reason: "هذا المنتج غير متاح." });
       return;
     }
+    // Shipping only exists for physical products. A digital file has no governorate and no fee.
+    const isPhysical = (edition as { physical?: boolean }).physical === true;
+    if (isPhysical && !governorate) {
+      res.status(400).json({ ok: false, reason: "اختر المحافظة لحساب الشحن." });
+      return;
+    }
+    if (!isPhysical && paymentMethod === "cod") {
+      res.status(400).json({ ok: false, reason: "الدفع عند الاستلام للمنتجات اللي بتتشحن بس." });
+      return;
+    }
     let discountAmountEGPMinor = 0;
     if (discountCode) {
       const disc = await getDoc<Discount>("discounts", discountCode);
@@ -418,7 +472,7 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
         discountAmountEGPMinor = computeDiscountAmountMinor(edition.priceEGPMinor, disc);
       }
     }
-    const shippingEGPMinor = shippingFeeForGovernorate(governorate);
+    const shippingEGPMinor = isPhysical ? shippingFeeForGovernorate(governorate) : 0;
     const totalEGPMinor =
       Math.max(0, edition.priceEGPMinor - discountAmountEGPMinor) + shippingEGPMinor;
     assertMoney(totalEGPMinor, "totalEGPMinor");
