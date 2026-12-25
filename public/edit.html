@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>نسختك القابلة للتعديل</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;600;700&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#FBF7EF; --ink:#22272B; --accent:#B4762A; --soft:#E7DAC2;
+    --bg:#EFECE4; --line:rgba(34,39,43,.12); --muted:rgba(34,39,43,.58);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);font-family:"NaskhAr","Noto Naskh Arabic","Segoe UI",Tahoma,serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1120px;margin:0 auto;padding:18px}
+  h1,h2,h3,summary,.kufi{font-family:"KufiAr","Noto Kufi Arabic","Segoe UI",Tahoma,sans-serif;font-weight:700;margin:0}
+
+  /* gate */
+  #gate{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 50px rgba(34,39,43,.10);width:100%;max-width:460px;padding:34px 28px;text-align:center}
+  .mark{width:52px;height:52px;border-radius:50%;border:1px solid rgba(180,118,42,.5);display:flex;align-items:center;justify-content:center;margin:0 auto 18px;color:var(--accent);font-size:22px}
+  .card h1{font-size:22px;margin-bottom:8px}
+  .card p{font-size:14px;line-height:1.9;color:var(--muted);margin:0 0 22px}
+  #code{width:100%;padding:15px 12px;border-radius:12px;border:1px solid rgba(34,39,43,.22);background:#fff;text-align:center;font-family:"KufiAr",Tahoma,sans-serif;font-size:20px;letter-spacing:.16em;direction:ltr;outline:none}
+  #code:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(180,118,42,.15)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;padding:13px 20px;font-size:15px;cursor:pointer;font-family:"KufiAr",Tahoma,sans-serif;font-weight:600;background:var(--ink);color:#FBF7EF;transition:opacity .15s}
+  .btn:hover{opacity:.9}
+  .btn[disabled]{opacity:.45;cursor:default}
+  .btn.wide{width:100%;margin-top:14px}
+  .btn.ghost{background:transparent;color:var(--ink);border:1px solid rgba(34,39,43,.2)}
+  .err{color:#A33;font-size:13px;margin-top:12px;min-height:18px}
+  .hint{font-size:12px;color:var(--muted);margin-top:18px;line-height:1.8}
+
+  /* app */
+  #app[hidden],#gate[hidden]{display:none}
+  header.top{display:flex;align-items:center;gap:12px;padding:10px 0 16px;border-bottom:1px solid var(--line);margin-bottom:18px;flex-wrap:wrap}
+  .brand{font-size:12px;color:var(--muted)}
+  .ptitle{font-size:18px}
+  .buyer{font-size:11px;color:var(--muted);background:rgba(180,118,42,.12);padding:5px 10px;border-radius:999px}
+  .spacer{flex:1}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}
+  @media(max-width:880px){.layout{grid-template-columns:1fr}}
+
+  .stagewrap{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .stage{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;justify-content:center;min-width:0}
+  .page{position:relative;line-height:0}
+  #preview{display:block;border-radius:4px;box-shadow:0 10px 30px rgba(34,39,43,.13)}
+  .overlay{position:absolute;inset:0}
+  .hot{position:absolute;background:transparent;border:1px dashed transparent;border-radius:6px;cursor:text;padding:0;margin:0;transition:background .12s,border-color .12s}
+  .hot:hover{border-color:rgba(180,118,42,.6);background:rgba(180,118,42,.07)}
+  .hot.empty{border-color:rgba(180,118,42,.45);background:rgba(180,118,42,.05)}
+  .hot.empty::after{content:"✎ اكتب هنا";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;color:rgba(150,95,30,.95);font-family:"KufiAr",Tahoma,sans-serif;line-height:1}
+  .hot-input{position:absolute;border:2px solid var(--accent);border-radius:6px;background:#fff;padding:0 6px;outline:none;box-shadow:0 6px 22px rgba(34,39,43,.18);line-height:1.2;direction:rtl}
+  .thumbs{display:flex;gap:8px;overflow-x:auto;padding:2px;width:100%;max-width:100%}
+  .thumbs canvas{width:54px;height:auto;border-radius:4px;border:1px solid var(--line);cursor:pointer;opacity:.72;transition:opacity .15s,border-color .15s}
+  .thumbs canvas:hover{opacity:1}
+  .thumbs canvas.on{opacity:1;border-color:var(--accent);box-shadow:0 0 0 2px rgba(180,118,42,.2)}
+
+  .panel{display:flex;flex-direction:column;gap:14px}
+  .box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px}
+  .box h3{font-size:12.5px;margin-bottom:11px;color:var(--accent)}
+  .hintbox{background:rgba(180,118,42,.1);border:1px solid rgba(180,118,42,.25);border-radius:12px;padding:11px 13px;font-size:12.5px;line-height:1.7;color:#6B4A18}
+  .hintbox.gone{display:none}
+  .swatches{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+  .sw{display:flex;align-items:center;gap:7px;padding:7px;border:1px solid var(--line);border-radius:9px;cursor:pointer;background:#fff;font-size:11.5px;font-family:inherit;color:var(--ink)}
+  .sw[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 2px rgba(180,118,42,.16)}
+  .dots{display:flex}
+  .dots i{width:11px;height:11px;border-radius:50%;display:block;margin-inline-start:-3px;border:1px solid rgba(0,0,0,.08)}
+  details{margin-top:12px}
+  summary{font-size:12px;color:var(--muted);cursor:pointer;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  .colors{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:10px}
+  .colors label{font-size:11.5px;color:var(--muted);display:flex;flex-direction:column;gap:5px}
+  .colors input[type=color]{width:100%;height:32px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:2px;cursor:pointer}
+  .status{font-size:11.5px;color:var(--muted);text-align:center;min-height:15px}
+  .pageno{font-size:12px;color:var(--muted);text-align:center;font-family:"KufiAr",Tahoma,sans-serif}
+  footer.foot{text-align:center;font-size:11px;color:var(--muted);padding:24px 0 36px;line-height:1.9}
+  @media(max-width:880px){
+    .wrap{padding:12px}
+    header.top{gap:8px}
+    .dl-desktop{display:none}
+    .dlbar{position:sticky;bottom:0;padding:10px 0 14px;background:linear-gradient(to top,var(--bg) 68%,transparent)}
+  }
+  @media(min-width:881px){.dlbar{display:none}}
+</style>
+</head>
+<body>
+
+<section id="gate">
+  <div class="card">
+    <div class="mark">✶</div>
+    <h1>نسختك القابلة للتعديل</h1>
+    <p>اكتب الكود اللي وصلك مع اللينك. بعدها تغيّر الاسم والألوان والكلام بنفسك على الصفحة، وتنزّل الـPDF باسمك.</p>
+    <input id="code" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" maxlength="14" aria-label="كود النسخة">
+    <button class="btn wide" id="open">افتح نسختي</button>
+    <div class="err" id="err" role="status"></div>
+    <div class="hint">الكود بيخص نسخة واحدة بس. لو ضاع منك، راسل اللي بعتلك اللينك.</div>
+  </div>
+</section>
+
+<section id="app" hidden>
+  <div class="wrap">
+    <header class="top">
+      <div>
+        <div class="brand" id="brand"></div>
+        <h1 class="ptitle" id="ptitle"></h1>
+      </div>
+      <span class="buyer" id="buyer"></span>
+      <span class="spacer"></span>
+      <button class="btn dl-desktop" id="download">نزّل الـPDF</button>
+    </header>
+
+    <div class="layout">
+      <div class="stagewrap">
+        <div class="stage">
+          <div class="page" id="page">
+            <canvas id="preview"></canvas>
+            <div class="overlay" id="overlay"></div>
+          </div>
+        </div>
+        <div class="thumbs" id="thumbs"></div>
+        <div class="pageno" id="pageno"></div>
+      </div>
+
+      <aside class="panel">
+        <div class="hintbox" id="hint">دوس على أي كلام في الصفحة واكتب مكانه. الألوان من تحت.</div>
+        <div class="box">
+          <h3>الألوان</h3>
+          <div class="swatches" id="swatches"></div>
+          <details>
+            <summary>ألوان مخصصة</summary>
+            <div class="colors">
+              <label>الورق <input type="color" data-role="paper"></label>
+              <label>الحبر <input type="color" data-role="ink"></label>
+              <label>الأساسي <input type="color" data-role="accent"></label>
+              <label>الثاني <input type="color" data-role="soft"></label>
+            </div>
+          </details>
+        </div>
+        <div class="box">
+          <h3>النسخة</h3>
+          <button class="btn ghost" id="reset" style="width:100%">رجّع الأصل</button>
+          <div class="status" id="status" style="margin-top:10px">تعديلاتك بتتحفظ على جهازك لوحدك.</div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="dlbar"><button class="btn wide" id="download2">نزّل الـPDF</button></div>
+    <footer class="foot" id="foot"></footer>
+  </div>
+</section>
+
+<script id="manifest" type="application/json">{"v":1,"salt":"cA9tN4NuaVZv1tQScsfoWA==","iterations":200000,"brand":"دار السيد","products":[{"id":"planner2027","title":"مفكرة العام ٢٠٢٧","keys":[{"id":"k1","label":"سارة 1","iv":"BmEyhkPMvq2GXBfj","ct":"ru0+mH2N7Eh4JrhC0w0HtCdjiaEsLhS56YWDRo5ZY3DymZMgZRpEk3prOQGPZW9p"},{"id":"k5","label":"عميل تجربة","iv":"rq3BjyhD2DeVWjqT","ct":"KmDQGS0k1xUHaTys8iEsHKn5han++cXBHkfb5kfO4HNf/bYX8g4oQBMR01ro50eH"}],"content":{"iv":"eN1CihswJ+J1j0uX","ct":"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"}},{"id":"huruf","title":"حديقة الحروف","keys":[{"id":"k3","label":"يوسف 1","iv":"z7q3lTnV5j2xm70V","ct":"/5FyBr6Jy29BKdcLvEyAu0juYMdxExnYVV7FWD6LtLFY+BpoFFSF/67uZVPGU/DN"},{"id":"k4","label":"يوسف 2","iv":"Ahjl9W/7j5PBAUDO","ct":"1xf72CoF774jwRvUBrvKp3i17eBSb8KD/E1PSkSEe3g9hxdjMRswsprqP874ZMu4"}],"content":{"iv":"5YLHoJU/Y7AnIdfR","ct":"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"}},{"id":"ramadan","title":"مفكرة رمضان","keys":[{"id":"k6","label":"عميل تجربة","iv":"xzcXpCLwKaHCY2jp","ct":"Ww0aoAjW3ERBmHV0cqMFamKbg8JRNH5JfBp+1WOq9xkXDKWm2ipcwb1SvPGJfOrG"}],"content":{"iv":"rhj8DVefN4C/8UhG","ct":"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"}}]}</script>
+<script>
+
+// core.js — shared engine: codes, crypto, page renderer, PDF writer.
+// No dependencies. Runs in the browser and in Node (for tests).
+
+/* ------------------------------------------------------------------ codes */
+
+const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // Crockford base32
+
+function normCode(input) {
+  if (!input) return '';
+  let s = String(input).toUpperCase().replace(/[^0-9A-Z]/g, '');
+  s = s.replace(/O/g, '0').replace(/[IL]/g, '1').replace(/U/g, 'V');
+  return s;
+}
+
+function formatCode(raw) {
+  const s = normCode(raw);
+  return s.replace(/(.{4})(?=.)/g, '$1-');
+}
+
+/* ----------------------------------------------------------------- crypto */
+
+const enc = new TextEncoder();
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+
+const subtle = () => (globalThis.crypto && globalThis.crypto.subtle) || null;
+
+async function deriveKeyBytes(code, saltB64, iterations = 200000) {
+  const km = await subtle().importKey('raw', enc.encode(normCode(code)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await subtle().deriveBits(
+    { name: 'PBKDF2', salt: b64ToBytes(saltB64), iterations, hash: 'SHA-256' }, km, 256);
+  return new Uint8Array(bits);
+}
+
+async function aesDecrypt(rawKey, ivB64, ctB64, aad) {
+  const key = await subtle().importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
+  const pt = await subtle().decrypt(
+    { name: 'AES-GCM', iv: b64ToBytes(ivB64), additionalData: enc.encode(aad || '') },
+    key, b64ToBytes(ctB64));
+  return new Uint8Array(pt);
+}
+
+async function aesEncrypt(rawKey, data, aad) {
+  const key = await subtle().importKey('raw', rawKey, 'AES-GCM', false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await subtle().encrypt(
+    { name: 'AES-GCM', iv, additionalData: enc.encode(aad || '') }, key, data);
+  return { iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(ct)) };
+}
+
+/* ------------------------------------------------------------------- open */
+
+// Try the entered code against every product. A code only ever unwraps the one
+// product key it was minted for; anything else fails the GCM tag check and
+// nothing is revealed.
+async function openWithCode(manifest, code) {
+  const norm = normCode(code);
+  if (norm.length < 10) return { ok: false, reason: 'short' };
+  const derived = await deriveKeyBytes(norm, manifest.salt, manifest.iterations || 200000);
+  for (const product of manifest.products) {
+    for (const entry of product.keys) {
+      let productKey;
+      try {
+        productKey = await aesDecrypt(derived, entry.iv, entry.ct, 'wrap:' + product.id);
+      } catch (e) { continue; }
+      try {
+        const raw = await aesDecrypt(productKey, product.content.iv, product.content.ct, 'content:' + product.id);
+        const template = JSON.parse(new TextDecoder().decode(raw));
+        return { ok: true, productId: product.id, keyId: entry.id, buyer: entry.label || '', template };
+      } catch (e) {
+        return { ok: false, reason: 'corrupt' };
+      }
+    }
+  }
+  return { ok: false, reason: 'wrong' };
+}
+
+
+// Unlock a payload minted by the store: the content is encrypted directly under
+// a key derived from this buyer's code, so nothing but that code opens it.
+async function openWithPayload(payload, code) {
+  const norm = normCode(code);
+  if (!payload || !payload.ct || !payload.salt) return { ok: false, reason: 'bad' };
+  if (norm.length < 10) return { ok: false, reason: 'short' };
+  const derived = await deriveKeyBytes(norm, payload.salt, payload.iterations || 200000);
+  try {
+    const raw = await aesDecrypt(derived, payload.iv, payload.ct, 'edit:' + payload.productId);
+    const template = JSON.parse(new TextDecoder().decode(raw));
+    return { ok: true, productId: payload.productId, keyId: payload.keyId || 'order', buyer: payload.buyer || '', template };
+  } catch (e) {
+    return { ok: false, reason: 'wrong' };
+  }
+}
+
+/* --------------------------------------------------------------- renderer */
+
+const F_KUFI = '"KufiAr","Noto Kufi Arabic","Segoe UI",Tahoma,sans-serif';
+const F_NASKH = '"NaskhAr","Noto Naskh Arabic","Segoe UI",Tahoma,serif';
+const F_LATIN = '"NaskhAr","Segoe UI",Tahoma,sans-serif';
+
+const AR_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+const ar = (n) => String(n).split('').map((d) => (/[0-9]/.test(d) ? AR_DIGITS[+d] : d)).join('');
+
+function hexA(hex, a) {
+  const h = hex.replace('#', '');
+  const n = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const r = parseInt(n.slice(0, 2), 16), g = parseInt(n.slice(2, 4), 16), b = parseInt(n.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+function wrap(ctx, text, maxW) {
+  const words = String(text || '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width <= maxW || !line) line = test;
+    else { lines.push(line); line = w; }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function text(ctx, str, x, y, opts = {}) {
+  const { size = 12, font = F_NASKH, color = '#000', align = 'center', weight = '400', dir = 'rtl', alpha = 1 } = opts;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.direction = dir;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = color;
+  ctx.font = `${weight} ${size}pt ${font}`;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+function paragraph(ctx, str, x, y, maxW, opts = {}) {
+  const { size = 11, font = F_NASKH, color = '#000', lh = 1.9, weight = '400', dir = 'rtl', align = 'center' } = opts;
+  ctx.save();
+  ctx.direction = dir;
+  ctx.textAlign = align;
+  ctx.fillStyle = color;
+  ctx.font = `${weight} ${size}pt ${font}`;
+  const lines = wrap(ctx, str, maxW);
+  lines.forEach((l, i) => ctx.fillText(l, x, y + i * size * lh));
+  ctx.restore();
+  return lines.length;
+}
+
+function rule(ctx, x1, y, x2, color, w = 0.6) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = w;
+  ctx.beginPath();
+  ctx.moveTo(x1, y);
+  ctx.lineTo(x2, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+const W = 595.28, H = 841.89, M = 56;
+
+/* --- clickable text regions (for the visual editor) --- */
+
+let HOT = [];
+function takeHot() { const h = HOT; HOT = []; return h; }
+
+function hotRegister(key, x, baselineY, w, h, size, font, weight, align) {
+  const left = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  HOT.push({ key, left, top: baselineY - size * 0.95, w, h, size, font, weight: weight || '400' });
+}
+
+function measure(ctx, str, size, font, weight) {
+  ctx.save();
+  ctx.font = `${weight || '400'} ${size}pt ${font}`;
+  ctx.direction = 'rtl';
+  const w = ctx.measureText(str || ' ').width;
+  ctx.restore();
+  return w;
+}
+
+function hotText(ctx, key, str, x, y, opts) {
+  text(ctx, str, x, y, opts);
+  const size = opts.size || 12, font = opts.font || F_NASKH, weight = opts.weight || '400';
+  const w = Math.max(measure(ctx, str, size, font, weight) + 28, opts.minW || 0);
+  hotRegister(key, x, y, w, size * 1.5, size, font, weight, opts.align || 'center');
+}
+
+function hotBlock(ctx, key, x, top, w, h, size, font, weight, align) {
+  hotRegister(key, x, top + size * 0.95, w, h, size, font, weight, align || 'center');
+}
+
+function paper(ctx, pal) {
+  ctx.fillStyle = pal.paper;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function footerLine(ctx, pal, values) {
+  if (values.footer) {
+    hotText(ctx, 'footer', values.footer, W / 2, H - 44, { size: 7.5, color: hexA(pal.ink, 0.45), font: F_NASKH });
+  } else {
+    hotBlock(ctx, 'footer', W / 2, H - 52, 190, 14, 7.5, F_NASKH, '400');
+  }
+}
+
+/* --- planner pages --- */
+
+function plannerCover(ctx, pal, v, page) {
+  paper(ctx, pal);
+  ctx.save();
+  ctx.strokeStyle = pal.soft; ctx.lineWidth = 1.2;
+  ctx.strokeRect(26, 26, W - 52, H - 52);
+  ctx.strokeStyle = hexA(pal.accent, 0.85); ctx.lineWidth = 0.6;
+  ctx.strokeRect(33, 33, W - 66, H - 66);
+  ctx.restore();
+
+  hotText(ctx, 'year', v.year || '٢٠٢٧', W / 2, 150, { size: 13, color: pal.accent, font: F_KUFI, weight: '600' });
+  ctx.save();
+  ctx.strokeStyle = hexA(pal.accent, 0.5); ctx.lineWidth = 0.5;
+  ctx.beginPath(); ctx.moveTo(W / 2 - 26, 168); ctx.lineTo(W / 2 + 26, 168); ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.direction = 'rtl'; ctx.textAlign = 'center'; ctx.fillStyle = pal.ink;
+  ctx.font = `700 34pt ${F_KUFI}`;
+  const tl = wrap(ctx, v.title || 'مفكرتي', W - 190);
+  tl.forEach((l, i) => ctx.fillText(l, W / 2, 245 + i * 48));
+  ctx.restore();
+  hotBlock(ctx, 'title', W / 2, 245 - 34, W - 190, tl.length * 48 + 12, 34, F_KUFI, '700');
+
+  if (v.tagline) {
+    const y0 = 245 + 48 * (tl.length || 1) + 34;
+    const n = paragraph(ctx, v.tagline, W / 2, y0, W - 240, { size: 12, color: hexA(pal.ink, 0.72) });
+    hotBlock(ctx, 'tagline', W / 2, y0 - 12, W - 240, n * 12 * 1.9, 12, F_NASKH, '400');
+  } else {
+    hotBlock(ctx, 'tagline', W / 2, 245 + 48 * (tl.length || 1) + 22, W - 240, 18, 12, F_NASKH, '400');
+  }
+
+  ctx.save();
+  ctx.strokeStyle = hexA(pal.accent, 0.55); ctx.lineWidth = 0.8;
+  ctx.beginPath(); ctx.arc(W / 2, 520, 17, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(W / 2, 520, 24, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = pal.accent;
+  ctx.beginPath(); ctx.arc(W / 2, 520, 3.2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  if (v.name) {
+    text(ctx, 'هـٰذا الكِتابُ لـ', W / 2, 618, { size: 9, color: hexA(pal.ink, 0.5) });
+    hotText(ctx, 'name', v.name, W / 2, 650, { size: 20, color: pal.ink, font: F_KUFI, weight: '600' });
+    rule(ctx, W / 2 - 60, 668, W / 2 + 60, hexA(pal.accent, 0.55), 0.7);
+  } else {
+    hotBlock(ctx, 'name', W / 2, 626, 200, 30, 20, F_KUFI, '600');
+  }
+  footerLine(ctx, pal, v);
+}
+
+function plannerHowto(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'كيف تستخدم المفكرة', W - M, 96, { size: 17, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 112, W - M, hexA(pal.accent, 0.6), 0.7);
+  let y = 152;
+  (page.steps || []).forEach((s, i) => {
+    ctx.save();
+    ctx.fillStyle = hexA(pal.accent, 0.14);
+    ctx.beginPath(); ctx.arc(W - M - 9, y - 4, 9.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    text(ctx, ar(i + 1), W - M - 9, y - 1, { size: 8.5, color: pal.accent, font: F_KUFI, weight: '700' });
+    const n = paragraph(ctx, s, W - M - 26, y, W - 2 * M - 40, { size: 10.5, color: hexA(pal.ink, 0.85), align: 'right' });
+    y += 34 + 20 * (n - 1);
+  });
+  const boxY = 620;
+  ctx.save();
+  ctx.fillStyle = hexA(pal.soft, 0.55);
+  roundRect(ctx, M, boxY, W - 2 * M, 120, 6); ctx.fill();
+  ctx.restore();
+  text(ctx, page.noteTitle || 'ملاحظة', W - M - 16, boxY + 28, { size: 10, font: F_KUFI, weight: '700', color: pal.accent, align: 'right' });
+  paragraph(ctx, page.note || '', W / 2, boxY + 56, W - 2 * M - 40, { size: 10, color: hexA(pal.ink, 0.8) });
+  footerLine(ctx, pal, v);
+}
+
+function plannerMonth(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.month || 'يناير', W - M, 92, { size: 24, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  hotText(ctx, 'year', v.year || '٢٠٢٧', M, 92, { size: 11, font: F_KUFI, color: pal.accent, align: 'left' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+
+  const days = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
+  const gx = M, gy = 126, gw = W - 2 * M, gh = 470;
+  const cw = gw / 7, ch = gh / 6;
+  ctx.save();
+  ctx.strokeStyle = hexA(pal.ink, 0.16); ctx.lineWidth = 0.5;
+  for (let r = 0; r <= 6; r++) { ctx.beginPath(); ctx.moveTo(gx, gy + r * ch); ctx.lineTo(gx + gw, gy + r * ch); ctx.stroke(); }
+  for (let c = 0; c <= 7; c++) { ctx.beginPath(); ctx.moveTo(gx + c * cw, gy); ctx.lineTo(gx + c * cw, gy + gh); ctx.stroke(); }
+  ctx.restore();
+  ctx.save();
+  ctx.fillStyle = hexA(pal.accent, 0.1);
+  ctx.fillRect(gx, gy, gw, ch);
+  ctx.restore();
+  days.forEach((d, i) => text(ctx, d, gx + gw - (i + 0.5) * cw, gy + ch * 0.66, { size: 8, color: pal.accent, font: F_KUFI, weight: '600' }));
+  const startOffset = page.startOffset == null ? 2 : page.startOffset;
+  const total = page.days || 31;
+  let n = 1;
+  for (let r = 1; r < 6; r++) {
+    for (let c = 0; c < 7; c++) {
+      const idx = (r - 1) * 7 + c;
+      if (idx < startOffset || n > total) continue;
+      text(ctx, ar(n), gx + gw - (c + 0.5) * cw + cw / 2 - 5, gy + r * ch + 14, { size: 8, color: hexA(pal.ink, 0.7), align: 'right' });
+      n++;
+    }
+  }
+  text(ctx, 'ملاحظات الشهر', W - M, 634, { size: 9.5, font: F_KUFI, weight: '600', color: pal.accent, align: 'right' });
+  for (let i = 0; i < 5; i++) rule(ctx, M, 660 + i * 26, W - M, hexA(pal.ink, 0.13), 0.5);
+  footerLine(ctx, pal, v);
+}
+
+function plannerWeek(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'أسبوع', W - M, 92, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+  const days = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
+  let y = 130;
+  days.forEach((d, i) => {
+    text(ctx, d, W - M, y + 10, { size: 9, font: F_KUFI, weight: '600', color: i === 6 ? pal.accent : hexA(pal.ink, 0.75), align: 'right' });
+    for (let k = 0; k < 2; k++) rule(ctx, M, y + 18 + k * 16, W - M - 66, hexA(pal.ink, 0.12), 0.5);
+    y += 68;
+  });
+  footerLine(ctx, pal, v);
+}
+
+function plannerNotes(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'صفحة حرة', W - M, 92, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+  for (let i = 0; i < 22; i++) rule(ctx, M, 140 + i * 28, W - M, hexA(pal.ink, 0.11), 0.5);
+  footerLine(ctx, pal, v);
+}
+
+function plannerBack(ctx, pal, v) {
+  paper(ctx, pal);
+  ctx.save();
+  ctx.strokeStyle = pal.soft; ctx.lineWidth = 1.2;
+  ctx.strokeRect(26, 26, W - 52, H - 52);
+  ctx.restore();
+  text(ctx, 'تمّت بحمد الله', W / 2, H / 2 - 40, { size: 19, font: F_NASKH, weight: '700', color: pal.ink });
+  if (v.closing) {
+    const n = paragraph(ctx, v.closing, W / 2, H / 2 + 6, W - 220, { size: 11, color: hexA(pal.ink, 0.7) });
+    hotBlock(ctx, 'closing', W / 2, H / 2 - 6, W - 220, n * 11 * 1.9, 11, F_NASKH, '400');
+  } else {
+    hotBlock(ctx, 'closing', W / 2, H / 2 - 6, W - 220, 18, 11, F_NASKH, '400');
+  }
+  rule(ctx, W / 2 - 30, H / 2 + 70, W / 2 + 30, hexA(pal.accent, 0.6), 0.7);
+}
+
+/* --- kids pages --- */
+
+function kidsCover(ctx, pal, v) {
+  paper(ctx, pal);
+  ctx.save();
+  ctx.fillStyle = hexA(pal.accent, 0.12);
+  ctx.beginPath(); ctx.arc(W - 40, 120, 120, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = hexA(pal.soft, 0.5);
+  ctx.beginPath(); ctx.arc(50, H - 90, 140, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.direction = 'rtl'; ctx.textAlign = 'center'; ctx.fillStyle = pal.ink;
+  ctx.font = `700 40pt ${F_KUFI}`;
+  const tl = wrap(ctx, v.title || 'حديقة الحروف', W - 150);
+  tl.forEach((l, i) => ctx.fillText(l, W / 2, 250 + i * 54));
+  ctx.restore();
+  hotBlock(ctx, 'title', W / 2, 250 - 40, W - 150, tl.length * 54 + 12, 40, F_KUFI, '700');
+
+  if (v.tagline) {
+    const n = paragraph(ctx, v.tagline, W / 2, 400, W - 170, { size: 13, color: hexA(pal.ink, 0.75) });
+    hotBlock(ctx, 'tagline', W / 2, 388, W - 170, n * 13 * 1.9, 13, F_NASKH, '400');
+  } else {
+    hotBlock(ctx, 'tagline', W / 2, 388, W - 170, 18, 13, F_NASKH, '400');
+  }
+
+  const letters = ['أ', 'ب', 'ت', 'ث', 'ج'];
+  letters.forEach((L, i) => {
+    const x = 120 + i * 90, y = 500 + (i % 2 ? 26 : 0);
+    ctx.save();
+    ctx.fillStyle = i % 2 ? hexA(pal.soft, 0.85) : hexA(pal.accent, 0.2);
+    ctx.beginPath(); ctx.arc(x, y, 30, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    text(ctx, L, x, y + 11, { size: 22, font: F_KUFI, weight: '700', color: i % 2 ? pal.ink : pal.accent });
+  });
+
+  if (v.name) {
+    text(ctx, 'هذا الكتاب لـ', W / 2, 660, { size: 10, color: hexA(pal.ink, 0.55) });
+    hotText(ctx, 'name', v.name, W / 2, 692, { size: 22, color: pal.ink, font: F_KUFI, weight: '700' });
+  } else {
+    hotBlock(ctx, 'name', W / 2, 666, 220, 32, 22, F_KUFI, '700');
+  }
+  footerLine(ctx, pal, v);
+}
+
+function kidsLetter(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'حرف', W - M, 96, { size: 16, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 110, W - M, hexA(pal.accent, 0.6), 0.8);
+  ctx.save();
+  ctx.fillStyle = hexA(pal.accent, 0.16);
+  roundRect(ctx, M + 40, 140, W - 2 * M - 80, 210, 18); ctx.fill();
+  ctx.restore();
+  text(ctx, page.letter || 'ب', W / 2, 296, { size: 96, font: F_NASKH, weight: '700', color: pal.ink });
+  text(ctx, page.word || '', W / 2, 390, { size: 14, font: F_NASKH, color: hexA(pal.ink, 0.75) });
+  for (let r = 0; r < 4; r++) {
+    const y = 450 + r * 82;
+    ctx.save();
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = hexA(pal.ink, 0.2); ctx.lineWidth = 0.6;
+    ctx.beginPath(); ctx.moveTo(M, y + 30); ctx.lineTo(W - M, y + 30); ctx.stroke();
+    ctx.restore();
+    for (let k = 0; k < 4; k++) {
+      text(ctx, page.letter || 'ب', W - M - 40 - k * 110, y + 24, { size: 42, font: F_NASKH, weight: '400', color: hexA(pal.ink, 0.24) });
+    }
+  }
+  footerLine(ctx, pal, v);
+}
+
+function kidsActivity(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'لوّن', W - M, 96, { size: 16, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 110, W - M, hexA(pal.accent, 0.6), 0.8);
+  const rows = page.rows || 4, cols = 5;
+  const gx = M, gy = 140, gw = W - 2 * M, gh = 560;
+  const cw = gw / cols, ch = gh / rows;
+  const letters = page.letters || 'أبتثجحخدذرزسش';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = gx + c * cw, y = gy + r * ch;
+      ctx.save();
+      ctx.strokeStyle = hexA(pal.accent, 0.45); ctx.lineWidth = 0.8;
+      ctx.setLineDash([4, 3]);
+      roundRect(ctx, x + 8, y + 8, cw - 16, ch - 16, 10); ctx.stroke();
+      ctx.restore();
+      text(ctx, letters[(r * cols + c) % letters.length], x + cw / 2, y + ch / 2 + 14,
+        { size: 30, font: F_KUFI, weight: '700', color: hexA(pal.ink, 0.85) });
+    }
+  }
+  footerLine(ctx, pal, v);
+}
+
+function kidsCertificate(ctx, pal, v) {
+  paper(ctx, pal);
+  ctx.save();
+  ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.6;
+  roundRect(ctx, 34, 34, W - 68, H - 68, 10); ctx.stroke();
+  ctx.strokeStyle = hexA(pal.accent, 0.4); ctx.lineWidth = 0.6;
+  roundRect(ctx, 44, 44, W - 88, H - 88, 8); ctx.stroke();
+  ctx.restore();
+  text(ctx, 'شهادة إتمام', W / 2, 200, { size: 28, font: F_KUFI, weight: '700', color: pal.ink });
+  text(ctx, 'أتمّ بجدارة', W / 2, 250, { size: 12, color: hexA(pal.ink, 0.65) });
+  if (v.name) {
+    hotText(ctx, 'name', v.name, W / 2, 340, { size: 26, color: pal.accent, font: F_KUFI, weight: '700' });
+  } else {
+    hotBlock(ctx, 'name', W / 2, 316, 240, 36, 26, F_KUFI, '700');
+  }
+  rule(ctx, W / 2 - 120, 362, W / 2 + 120, hexA(pal.ink, 0.2), 0.7);
+  if (v.tagline) {
+    const n = paragraph(ctx, v.tagline, W / 2, 410, W - 200, { size: 11, color: hexA(pal.ink, 0.7) });
+    hotBlock(ctx, 'tagline', W / 2, 398, W - 200, n * 11 * 1.9, 11, F_NASKH, '400');
+  }
+  hotText(ctx, 'year', v.year || '٢٠٢٧', W / 2, 640, { size: 12, color: hexA(pal.ink, 0.55) });
+  footerLine(ctx, pal, v);
+}
+
+/* --- ramadan planner pages --- */
+
+function crescent(ctx, cx, cy, r, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath();
+  ctx.arc(cx + r * 0.42, cy - r * 0.18, r * 0.86, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function ramadanCover(ctx, pal, v) {
+  paper(ctx, pal);
+  ctx.save();
+  ctx.strokeStyle = pal.soft; ctx.lineWidth = 1.2;
+  ctx.strokeRect(26, 26, W - 52, H - 52);
+  ctx.strokeStyle = hexA(pal.accent, 0.8); ctx.lineWidth = 0.6;
+  ctx.strokeRect(33, 33, W - 66, H - 66);
+  ctx.restore();
+
+  crescent(ctx, W / 2, 190, 42, hexA(pal.accent, 0.9));
+  text(ctx, 'رمضان كريم', W / 2, 262, { size: 10, color: hexA(pal.ink, 0.55) });
+
+  ctx.save();
+  ctx.direction = 'rtl'; ctx.textAlign = 'center'; ctx.fillStyle = pal.ink;
+  ctx.font = `700 40pt ${F_KUFI}`;
+  const tl = wrap(ctx, v.title || 'مفكرة رمضان', W - 180);
+  tl.forEach((l, i) => ctx.fillText(l, W / 2, 340 + i * 52));
+  ctx.restore();
+  hotBlock(ctx, 'title', W / 2, 340 - 40, W - 180, tl.length * 52 + 12, 40, F_KUFI, '700');
+
+  if (v.tagline) {
+    const n = paragraph(ctx, v.tagline, W / 2, 470, W - 220, { size: 12, color: hexA(pal.ink, 0.72) });
+    hotBlock(ctx, 'tagline', W / 2, 458, W - 220, n * 12 * 1.9, 12, F_NASKH, '400');
+  } else {
+    hotBlock(ctx, 'tagline', W / 2, 458, W - 220, 18, 12, F_NASKH, '400');
+  }
+
+  hotText(ctx, 'year', v.year || '١٤٤٨ هـ', W / 2, 560, { size: 12, color: pal.accent, font: F_KUFI, weight: '600' });
+
+  if (v.name) {
+    text(ctx, 'هذه المفكرة لـ', W / 2, 640, { size: 9, color: hexA(pal.ink, 0.5) });
+    hotText(ctx, 'name', v.name, W / 2, 672, { size: 20, color: pal.ink, font: F_KUFI, weight: '600' });
+    rule(ctx, W / 2 - 60, 690, W / 2 + 60, hexA(pal.accent, 0.55), 0.7);
+  } else {
+    hotBlock(ctx, 'name', W / 2, 648, 200, 30, 20, F_KUFI, '600');
+  }
+  footerLine(ctx, pal, v);
+}
+
+function ramadanTable(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'جدول رمضان', W - M, 92, { size: 20, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  hotText(ctx, 'year', v.year || '١٤٤٨ هـ', M, 92, { size: 10, font: F_KUFI, color: pal.accent, align: 'left' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+
+  const cols = ['اليوم', 'التاريخ', 'الإمساك', 'الإفطار', 'صيام', 'ورد القرآن'];
+  const gx = M, gy = 124, gw = W - 2 * M;
+  const widths = [0.10, 0.22, 0.17, 0.17, 0.11, 0.23];
+  const cw = widths.map((w) => w * gw);
+  const headH = 24, rowH = 21;
+  ctx.save();
+  ctx.fillStyle = hexA(pal.accent, 0.1);
+  ctx.fillRect(gx, gy, gw, headH);
+  ctx.restore();
+  let x = gx + gw;
+  cols.forEach((c, i) => {
+    x -= cw[i];
+    text(ctx, c, x + cw[i] / 2, gy + 16, { size: 7.5, color: pal.accent, font: F_KUFI, weight: '600' });
+  });
+  ctx.save();
+  ctx.strokeStyle = hexA(pal.ink, 0.14); ctx.lineWidth = 0.5;
+  for (let r = 0; r <= 30; r++) {
+    ctx.beginPath(); ctx.moveTo(gx, gy + headH + r * rowH); ctx.lineTo(gx + gw, gy + headH + r * rowH); ctx.stroke();
+  }
+  let vx = gx + gw;
+  for (let i = 0; i <= cols.length; i++) {
+    ctx.beginPath(); ctx.moveTo(vx, gy); ctx.lineTo(vx, gy + headH + 30 * rowH); ctx.stroke();
+    if (i < cols.length) vx -= cw[i];
+  }
+  ctx.restore();
+  const colX = (i) => { let x = gx + gw; for (let k = 0; k <= i; k++) x -= cw[k]; return x; };
+  for (let d = 0; d < 30; d++) {
+    const y = gy + headH + d * rowH + 14;
+    text(ctx, ar(d + 1), colX(0) + cw[0] / 2, y, { size: 7.5, color: hexA(pal.ink, 0.75) });
+    ctx.save();
+    ctx.strokeStyle = hexA(pal.accent, 0.45); ctx.lineWidth = 0.6;
+    ctx.strokeRect(colX(4) + cw[4] / 2 - 4, y - 8, 8, 8);
+    ctx.restore();
+  }
+  footerLine(ctx, pal, v);
+}
+
+function ramadanDay(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'يوم في رمضان', W - M, 96, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  const dayLbl = page.dateLabel
+    ? `${page.weekday ? page.weekday + ' · ' : ''}${page.dateLabel}${page.dayNo ? ' · اليوم ' + ar(page.dayNo) : ''}`
+    : 'اليوم ____';
+  text(ctx, dayLbl, M, 96, { size: 9, color: hexA(pal.ink, 0.6), align: 'left' });
+  rule(ctx, M, 110, W - M, hexA(pal.accent, 0.6), 0.8);
+
+  // prayers row
+  const prayers = ['الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
+  const bw = (W - 2 * M) / 5;
+  prayers.forEach((p, i) => {
+    const cx = W - M - (i + 0.5) * bw;
+    ctx.save();
+    ctx.strokeStyle = hexA(pal.accent, 0.5); ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.arc(cx, 148, 9, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    text(ctx, p, cx, 172, { size: 8.5, color: hexA(pal.ink, 0.8), font: F_KUFI });
+  });
+
+  text(ctx, 'ورد القرآن', W - M, 210, { size: 10, font: F_KUFI, weight: '600', color: pal.accent, align: 'right' });
+  for (let i = 0; i < 2; i++) rule(ctx, M, 226 + i * 24, W - M, hexA(pal.ink, 0.13), 0.5);
+
+  ctx.save();
+  ctx.fillStyle = hexA(pal.soft, 0.5);
+  roundRect(ctx, M, 288, W - 2 * M, 150, 8); ctx.fill();
+  ctx.restore();
+  text(ctx, 'دعاء اليوم', W - M - 16, 314, { size: 10, font: F_KUFI, weight: '700', color: pal.accent, align: 'right' });
+  paragraph(ctx, page.dua || '', W / 2, 344, W - 2 * M - 40, { size: 10.5, color: hexA(pal.ink, 0.85) });
+
+  text(ctx, 'ما أردت أن أفعله اليوم', W - M, 474, { size: 10, font: F_KUFI, weight: '600', color: pal.accent, align: 'right' });
+  for (let i = 0; i < 6; i++) rule(ctx, M, 492 + i * 26, W - M, hexA(pal.ink, 0.12), 0.5);
+
+  text(ctx, 'ملاحظات', W - M, 660, { size: 9.5, font: F_KUFI, weight: '600', color: hexA(pal.ink, 0.6), align: 'right' });
+  for (let i = 0; i < 4; i++) rule(ctx, M, 676 + i * 22, W - M, hexA(pal.ink, 0.1), 0.5);
+  footerLine(ctx, pal, v);
+}
+
+function ramadanDeeds(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'خريطة الأعمال', W - M, 92, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+  const rows = 6, cols = 5;
+  const gx = M, gy = 130, gw = W - 2 * M, gh = 600;
+  const cw = gw / cols, ch = gh / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = gx + c * cw, y = gy + r * ch;
+      ctx.save();
+      ctx.strokeStyle = hexA(pal.accent, 0.35); ctx.lineWidth = 0.7;
+      roundRect(ctx, x + 6, y + 6, cw - 12, ch - 12, 8); ctx.stroke();
+      ctx.restore();
+      text(ctx, ar(r * cols + c + 1), x + cw / 2, y + ch / 2 + 4, { size: 11, color: hexA(pal.ink, 0.5) });
+      ctx.save();
+      ctx.strokeStyle = hexA(pal.ink, 0.15); ctx.lineWidth = 0.5;
+      ctx.strokeRect(x + cw - 22, y + 14, 9, 9);
+      ctx.restore();
+    }
+  }
+  footerLine(ctx, pal, v);
+}
+
+function ramadanDua(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'أدعية', W - M, 92, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+  let y = 150;
+  (page.duas || []).forEach((d) => {
+    ctx.save();
+    ctx.fillStyle = hexA(pal.soft, 0.45);
+    roundRect(ctx, M, y - 20, W - 2 * M, 96, 8); ctx.fill();
+    ctx.restore();
+    paragraph(ctx, d, W / 2, y + 10, W - 2 * M - 36, { size: 10.5, color: hexA(pal.ink, 0.85) });
+    y += 116;
+  });
+  footerLine(ctx, pal, v);
+}
+
+function ramadanBack(ctx, pal, v) {
+  paper(ctx, pal);
+  ctx.save();
+  ctx.strokeStyle = pal.soft; ctx.lineWidth = 1.2;
+  ctx.strokeRect(26, 26, W - 52, H - 52);
+  ctx.restore();
+  crescent(ctx, W / 2, H / 2 - 90, 26, hexA(pal.accent, 0.7));
+  text(ctx, 'تقبّل الله', W / 2, H / 2 - 20, { size: 22, font: F_NASKH, weight: '700', color: pal.ink });
+  if (v.closing) {
+    const n = paragraph(ctx, v.closing, W / 2, H / 2 + 24, W - 220, { size: 11, color: hexA(pal.ink, 0.7) });
+    hotBlock(ctx, 'closing', W / 2, H / 2 + 12, W - 220, n * 11 * 1.9, 11, F_NASKH, '400');
+  } else {
+    hotBlock(ctx, 'closing', W / 2, H / 2 + 12, W - 220, 18, 11, F_NASKH, '400');
+  }
+}
+
+
+function ramadanPrep(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'استعداد', W - M, 92, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+  let y = 150;
+  (page.items || []).forEach((it) => {
+    ctx.save();
+    ctx.strokeStyle = hexA(pal.accent, 0.45); ctx.lineWidth = 0.7;
+    ctx.strokeRect(W - M - 9, y - 8, 9, 9);
+    ctx.restore();
+    paragraph(ctx, it, W - M - 22, y, W - 2 * M - 30, { size: 10.5, color: hexA(pal.ink, 0.85), align: 'right' });
+    y += 34;
+  });
+  for (let i = 0; i < 10; i++) rule(ctx, M, 470 + i * 26, W - M, hexA(pal.ink, 0.11), 0.5);
+  footerLine(ctx, pal, v);
+}
+
+function ramadanWeekly(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'مراجعة الأسبوع', W - M, 92, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+  const blocks = ['ما أتممته', 'ما قصّرت فيه', 'ما سأفعله الأسبوع القادم'];
+  let y = 150;
+  blocks.forEach((b) => {
+    text(ctx, b, W - M, y, { size: 10.5, font: F_KUFI, weight: '600', color: pal.accent, align: 'right' });
+    for (let i = 0; i < 5; i++) rule(ctx, M, y + 22 + i * 26, W - M, hexA(pal.ink, 0.12), 0.5);
+    y += 160;
+  });
+  footerLine(ctx, pal, v);
+}
+
+function ramadanLastTen(ctx, pal, v, page) {
+  paper(ctx, pal);
+  text(ctx, page.heading || 'العشر الأواخر', W - M, 92, { size: 18, font: F_KUFI, weight: '700', color: pal.ink, align: 'right' });
+  rule(ctx, M, 106, W - M, hexA(pal.accent, 0.6), 0.8);
+  text(ctx, 'ليلة القدر', W - M, 150, { size: 11, font: F_KUFI, weight: '600', color: pal.accent, align: 'right' });
+  for (let i = 0; i < 10; i++) {
+    const y = 176 + i * 26;
+    text(ctx, ar(i + 21), W - M - 4, y, { size: 8.5, color: hexA(pal.ink, 0.55), align: 'right' });
+    ctx.save(); ctx.strokeStyle = hexA(pal.accent, 0.4); ctx.lineWidth = 0.6;
+    ctx.strokeRect(W - M - 40, y - 8, 8, 8); ctx.restore();
+    rule(ctx, M, y + 3, W - M - 46, hexA(pal.ink, 0.1), 0.5);
+  }
+  text(ctx, 'خطة العيد', W - M, 480, { size: 11, font: F_KUFI, weight: '600', color: pal.accent, align: 'right' });
+  for (let i = 0; i < 6; i++) rule(ctx, M, 502 + i * 26, W - M, hexA(pal.ink, 0.12), 0.5);
+  footerLine(ctx, pal, v);
+}
+
+const KINDS = {
+  plannerCover, plannerHowto, plannerMonth, plannerWeek, plannerNotes, plannerBack,
+  kidsCover, kidsLetter, kidsActivity, kidsCertificate,
+  ramadanCover, ramadanTable, ramadanDay, ramadanDeeds, ramadanDua, ramadanBack,
+  ramadanPrep, ramadanWeekly, ramadanLastTen,
+};
+
+function renderPage(ctx, template, page, values, palette, scale) {
+  HOT = [];
+  ctx.save();
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const fn = KINDS[page.kind];
+  if (fn) fn(ctx, palette, values, page);
+  else { paper(ctx, palette); text(ctx, page.kind || '', W / 2, H / 2, { size: 14, color: palette.ink }); }
+  ctx.restore();
+}
+
+const PAGE = { W, H };
+
+/* -------------------------------------------------------------- PDF writer */
+
+function latin1(str) {
+  const out = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) out[i] = str.charCodeAt(i) & 0xff;
+  return out;
+}
+
+// pages: [{ jpeg: Uint8Array, width: px, height: px }]
+function buildPdf(pages, wPt = W, hPt = H) {
+  const chunks = [];
+  let len = 0;
+  const push = (d) => { const b = typeof d === 'string' ? latin1(d) : d; chunks.push(b); len += b.length; };
+  const offsets = [];
+  const startObj = (n) => { offsets[n] = len; push(`${n} 0 obj\n`); };
+  const endObj = () => push('endobj\n');
+
+  push('%PDF-1.4\n%\u00E2\u00E3\u00CF\u00D3\n');
+
+  const pageObj = (i) => 3 + i * 3;
+  const contentObj = (i) => 4 + i * 3;
+  const imageObj = (i) => 5 + i * 3;
+
+  startObj(1);
+  push('<< /Type /Catalog /Pages 2 0 R >>\n');
+  endObj();
+
+  startObj(2);
+  const kids = pages.map((_, i) => `${pageObj(i)} 0 R`).join(' ');
+  push(`<< /Type /Pages /Count ${pages.length} /Kids [ ${kids} ] >>\n`);
+  endObj();
+
+  pages.forEach((p, i) => {
+    startObj(pageObj(i));
+    push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wPt.toFixed(2)} ${hPt.toFixed(2)}] ` +
+      `/Resources << /XObject << /Im0 ${imageObj(i)} 0 R >> >> /Contents ${contentObj(i)} 0 R >>\n`);
+    endObj();
+
+    const content = `q\n${wPt.toFixed(2)} 0 0 ${hPt.toFixed(2)} 0 0 cm\n/Im0 Do\nQ\n`;
+    startObj(contentObj(i));
+    push(`<< /Length ${content.length} >>\nstream\n`);
+    push(content);
+    push('endstream\n');
+    endObj();
+
+    startObj(imageObj(i));
+    push(`<< /Type /XObject /Subtype /Image /Width ${p.width} /Height ${p.height} ` +
+      `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`);
+    push(p.jpeg);
+    push('\nendstream\n');
+    endObj();
+  });
+
+  const xrefStart = len;
+  const total = 2 + pages.length * 3;
+  push(`xref\n0 ${total + 1}\n`);
+  push('0000000000 65535 f \n');
+  for (let n = 1; n <= total; n++) {
+    push(String(offsets[n]).padStart(10, '0') + ' 00000 n \n');
+  }
+  push(`trailer\n<< /Size ${total + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`);
+
+  const out = new Uint8Array(len);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+
+function b64ToU8(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/* ui.js — visual editor shell (runs after core.js in the same page) */
+(function () {
+  const $ = (s, r = document) => r.querySelector(s);
+  const manifest = JSON.parse(document.getElementById('manifest').textContent || '{}');
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const DEFAULT_PALETTE = { paper: '#FBF7EF', ink: '#22272B', accent: '#B4762A', soft: '#E7DAC2' };
+
+  let tpl = null, productId = null, keyId = null, buyer = '';
+  let values = {}, palette = null, pageIndex = 0, busy = false;
+  let hot = [], cssScale = 1, cssW = 0;
+
+  const storageKey = () => `ed:v1:${productId}:${keyId}`;
+
+  function defaults(t) {
+    const v = {};
+    (t.fields || []).forEach((f) => { v[f.key] = f.default || ''; });
+    return v;
+  }
+
+  function save() {
+    try { localStorage.setItem(storageKey(), JSON.stringify({ values, palette, page: pageIndex })); } catch (e) {}
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(storageKey());
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (s.values) values = Object.assign(values, s.values);
+      if (s.palette) palette = Object.assign({}, palette, s.palette);
+      if (typeof s.page === 'number') pageIndex = Math.min(s.page, tpl.pages.length - 1);
+    } catch (e) {}
+  }
+
+  /* ---------------------------------------------------------------- gate */
+
+  const codeEl = $('#code'), errEl = $('#err');
+  codeEl.addEventListener('input', () => {
+    codeEl.value = formatCode(codeEl.value).slice(0, 14);
+    errEl.textContent = '';
+  });
+  codeEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryOpen(); });
+  $('#open').addEventListener('click', tryOpen);
+
+  async function tryOpen() {
+    const btn = $('#open');
+    if (normCode(codeEl.value).length < 10) { errEl.textContent = 'الكود ناقص.'; return; }
+    btn.disabled = true; btn.textContent = 'بفتح…'; errEl.textContent = '';
+    let res = null;
+    // A store can mint a per-order code: ask it first, fall back to the baked manifest.
+    try {
+      const r = await fetch('/api/edit/unlock?code=' + encodeURIComponent(normCode(codeEl.value)), { headers: { accept: 'application/json' } });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.ok && d.payload) res = await openWithPayload(d.payload, codeEl.value);
+      }
+    } catch (e) { /* offline or not served by the store: use the baked manifest */ }
+    try { if (!res) res = await openWithCode(manifest, codeEl.value); }
+    catch (e) { btn.disabled = false; btn.textContent = 'افتح نسختي'; errEl.textContent = 'حصلت مشكلة في المتصفح. جرّب متصفح تاني.'; return; }
+    btn.disabled = false; btn.textContent = 'افتح نسختي';
+    if (!res.ok) { errEl.textContent = res.reason === 'short' ? 'الكود ناقص.' : 'الكود مش مظبوط. راجع الحروف والأرقام.'; return; }
+    enter(res);
+  }
+
+  function enter(res) {
+    tpl = res.template; productId = res.productId; keyId = res.keyId; buyer = res.buyer || '';
+    values = defaults(tpl);
+    palette = Object.assign({}, DEFAULT_PALETTE, tpl.palette || {});
+    pageIndex = 0;
+    load();
+    $('#gate').hidden = true;
+    $('#app').hidden = false;
+    $('#brand').textContent = tpl.brand || manifest.brand || '';
+    $('#ptitle').textContent = tpl.title || '';
+    $('#buyer').textContent = buyer ? `نسخة ${buyer}` : 'نسختك';
+    $('#foot').textContent = `${tpl.title || ''} — نسخة شخصية: الاسم والألوان والكلام بيتغيروا من هنا، والـPDF بينزل على جهازك.`;
+    document.title = tpl.title || 'نسختك';
+    buildSwatches();
+    syncColors();
+    refresh();
+    buildThumbs();
+    window.scrollTo(0, 0);
+  }
+
+  /* -------------------------------------------------------------- canvas */
+
+  function drawCanvas() {
+    const c = $('#preview');
+    const stage = $('.stage');
+    const byHeight = Math.round(window.innerHeight * 0.8 * (PAGE.W / PAGE.H));
+    cssW = Math.max(240, Math.min(stage.clientWidth - 26, byHeight, 760));
+    cssScale = cssW / PAGE.W;
+    c.width = Math.round(PAGE.W * cssScale * DPR);
+    c.height = Math.round(PAGE.H * cssScale * DPR);
+    c.style.width = cssW + 'px';
+    c.style.height = Math.round(PAGE.H * cssScale) + 'px';
+    const ctx = c.getContext('2d');
+    renderPage(ctx, tpl, tpl.pages[pageIndex], values, palette, cssScale * DPR);
+    hot = takeHot();
+  }
+
+  function refresh() {
+    drawCanvas();
+    buildOverlay();
+    $('#pageno').textContent = `صفحة ${ar(pageIndex + 1)} من ${ar(tpl.pages.length)}`;
+    markThumb();
+  }
+
+  function buildOverlay() {
+    const layer = $('#overlay');
+    layer.innerHTML = '';
+    hot.forEach((h) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'hot' + (String(values[h.key] || '').trim() ? '' : ' empty');
+      b.style.left = (h.left * cssScale) + 'px';
+      b.style.top = (h.top * cssScale) + 'px';
+      b.style.width = Math.max(18, h.w * cssScale) + 'px';
+      b.style.height = Math.max(14, h.h * cssScale) + 'px';
+      b.dataset.key = h.key;
+      b.setAttribute('aria-label', 'عدّل النص');
+      b.addEventListener('click', () => startEdit(h));
+      layer.appendChild(b);
+    });
+  }
+
+  function startEdit(h) {
+    document.querySelectorAll('.hot-input').forEach((n) => n.remove());
+    const layer = $('#overlay');
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'hot-input';
+    inp.value = values[h.key] || '';
+    inp.dir = 'rtl';
+    inp.style.left = (h.left * cssScale - 4) + 'px';
+    inp.style.top = (h.top * cssScale - 3) + 'px';
+    inp.style.width = Math.max(70, h.w * cssScale + 10) + 'px';
+    inp.style.height = Math.max(20, h.h * cssScale + 6) + 'px';
+    inp.style.fontSize = Math.max(9, h.size * cssScale) + 'px';
+    inp.style.fontFamily = h.font;
+    inp.style.fontWeight = h.weight;
+    inp.style.textAlign = 'center';
+    layer.appendChild(inp);
+    inp.focus();
+    inp.select();
+    $('#hint').classList.add('gone');
+    inp.addEventListener('input', () => { values[h.key] = inp.value; drawCanvas(); save(); });
+    inp.addEventListener('blur', () => { inp.remove(); refresh(); buildThumbs(); save(); });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); inp.blur(); }
+    });
+  }
+
+  /* --------------------------------------------------------------- thumbs */
+
+  function buildThumbs() {
+    const box = $('#thumbs');
+    box.innerHTML = '';
+    tpl.pages.forEach((p, i) => {
+      const c = document.createElement('canvas');
+      const w = 54, s = (w * 2) / PAGE.W;
+      c.width = Math.round(PAGE.W * s);
+      c.height = Math.round(PAGE.H * s);
+      c.style.width = w + 'px';
+      renderPage(c.getContext('2d'), tpl, p, values, palette, s);
+      if (i === pageIndex) c.className = 'on';
+      c.addEventListener('click', () => { pageIndex = i; refresh(); save(); });
+      box.appendChild(c);
+    });
+    markThumb();
+  }
+
+  function markThumb() {
+    document.querySelectorAll('#thumbs canvas').forEach((c, i) => {
+      c.className = i === pageIndex ? 'on' : '';
+    });
+  }
+
+  /* -------------------------------------------------------------- palette */
+
+  function buildSwatches() {
+    const box = $('#swatches');
+    box.innerHTML = '';
+    (tpl.palettes || []).forEach((p) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'sw';
+      const dots = document.createElement('span'); dots.className = 'dots';
+      ['paper', 'accent', 'soft', 'ink'].forEach((role) => {
+        const d = document.createElement('i'); d.style.background = p.colors[role]; dots.appendChild(d);
+      });
+      const nm = document.createElement('span'); nm.textContent = p.name;
+      b.appendChild(dots); b.appendChild(nm);
+      b.dataset.name = p.name;
+      b.addEventListener('click', () => {
+        palette = Object.assign({}, palette, p.colors);
+        syncColors(); markSwatch(); refresh(); buildThumbs(); save();
+      });
+      box.appendChild(b);
+    });
+    markSwatch();
+  }
+
+  function markSwatch() {
+    document.querySelectorAll('.sw').forEach((el) => {
+      const p = (tpl.palettes || []).find((x) => x.name === el.dataset.name);
+      const same = p && ['paper', 'ink', 'accent', 'soft'].every((r) => String(p.colors[r]).toLowerCase() === String(palette[r]).toLowerCase());
+      el.setAttribute('aria-pressed', same ? 'true' : 'false');
+    });
+  }
+
+  function syncColors() {
+    document.querySelectorAll('.colors input[type=color]').forEach((inp) => {
+      inp.value = palette[inp.dataset.role];
+      inp.oninput = () => {
+        palette[inp.dataset.role] = inp.value;
+        markSwatch(); refresh(); buildThumbs(); save();
+      };
+    });
+  }
+
+  /* --------------------------------------------------------------- export */
+
+  function fileName() {
+    const base = tpl.fileBase || tpl.title || 'my-copy';
+    const n = (values.name || '').trim();
+    return (n ? `${base} - ${n}` : base) + '.pdf';
+  }
+
+  async function download() {
+    if (busy || !tpl) return;
+    busy = true;
+    const b1 = $('#download'), b2 = $('#download2'), status = $('#status');
+    const l1 = b1.textContent, l2 = b2.textContent;
+    b1.disabled = b2.disabled = true;
+    try {
+      await document.fonts.ready;
+      const scale = 1654 / PAGE.W; // 200 dpi, A4
+      const pages = [];
+      for (let i = 0; i < tpl.pages.length; i++) {
+        status.textContent = `بجهّز صفحة ${ar(i + 1)} من ${ar(tpl.pages.length)}…`;
+        b1.textContent = b2.textContent = `بجهّز ${ar(i + 1)}/${ar(tpl.pages.length)}`;
+        await new Promise((r) => setTimeout(r, 0));
+        const c = document.createElement('canvas');
+        c.width = Math.round(PAGE.W * scale);
+        c.height = Math.round(PAGE.H * scale);
+        renderPage(c.getContext('2d'), tpl, tpl.pages[i], values, palette, scale);
+        const dataUrl = c.toDataURL('image/jpeg', 0.92);
+        pages.push({ jpeg: b64ToU8(dataUrl.split(',')[1]), width: c.width, height: c.height });
+      }
+      status.textContent = 'بجمع الملف…';
+      const bytes = buildPdf(pages, PAGE.W, PAGE.H);
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      const a = document.createElement('a');
+      a.href = url; a.download = fileName();
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      status.textContent = 'اتنزّل على جهازك.';
+      b1.textContent = 'نزّل الـPDF تاني'; b2.textContent = 'نزّل الـPDF تاني';
+      window.__lastExport = { file: fileName(), pages: pages.length, bytes: bytes.length };
+    } catch (e) {
+      status.textContent = 'التحميل ماحصلش. جرّب تاني.';
+      b1.textContent = l1; b2.textContent = l2;
+      window.__lastExport = { error: String(e && e.message || e) };
+    } finally {
+      b1.disabled = b2.disabled = false;
+      busy = false;
+    }
+  }
+  $('#download').addEventListener('click', download);
+  $('#download2').addEventListener('click', download);
+
+  $('#reset').addEventListener('click', () => {
+    if (!tpl) return;
+    values = defaults(tpl);
+    palette = Object.assign({}, DEFAULT_PALETTE, tpl.palette || {});
+    pageIndex = 0;
+    try { localStorage.removeItem(storageKey()); } catch (e) {}
+    syncColors(); markSwatch(); refresh(); buildThumbs();
+    $('#status').textContent = 'رجعت للأصل.';
+  });
+
+  /* ----------------------------------------------------------------- boot */
+
+  let rt = null;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (tpl) refresh(); }, 120); });
+
+  async function boot() {
+    try {
+      await Promise.all([
+        document.fonts.load('700 20px "Noto Kufi Arabic"'), document.fonts.load('400 20px "Noto Kufi Arabic"'),
+        document.fonts.load('400 20px "Noto Naskh Arabic"'), document.fonts.load('700 20px "Noto Naskh Arabic"'),
+      ]);
+    } catch (e) {}
+    const hinted = new URLSearchParams(location.search).get('p');
+    if (hinted && manifest.products) {
+      const p = manifest.products.find((x) => x.id === hinted);
+      if (p && p.title) document.querySelector('#gate h1').textContent = `نسختك من ${p.title}`;
+    }
+    if (!manifest.products || !manifest.products.length) {
+      document.querySelector('#gate .card p').textContent = 'الصفحة دي مش جاهزة للنشر لسه.';
+      $('#open').disabled = true;
+    }
+  }
+  boot();
+})();
+
+
+</script>
+</body>
+</html>
