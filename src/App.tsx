@@ -51,6 +51,7 @@ export default function App() {
   // Boot / cold-start state
   const [bootLoading, setBootLoading] = useState(true);
   const [bootFailed, setBootFailed] = useState(false);
+  const [bootError, setBootError] = useState("");
   const [credentialsMissing, setCredentialsMissing] = useState(false);
   const [firebaseCfg, setFirebaseCfg] = useState<PublicFirebaseConfig | null>(null);
   const [ownerEmails, setOwnerEmails] = useState<string[]>([]);
@@ -110,6 +111,7 @@ export default function App() {
   const boot = useCallback(async () => {
     setBootLoading(true);
     setBootFailed(false);
+    setBootError("");
     try {
       // First paint pings /api/health with 75s timeout to wake Render free tier
       await pingHealth(75_000);
@@ -135,12 +137,29 @@ export default function App() {
           }
         });
       }
-    } catch {
+    } catch (err) {
+      // Say what actually happened. The loader used to claim a 75-second timeout for every
+      // failure, including a server that answered with an error in 200 ms.
+      const status = Number((err as { status?: number } | null)?.status ?? 0);
+      const isTimeout = (err as { name?: string } | null)?.name === "AbortError";
+      setBootError(
+        isTimeout
+          ? lang === "ar"
+            ? "الخادم اتأخر في الرد. جرّب تاني."
+            : "The server took too long to answer. Please retry."
+          : status >= 500
+            ? lang === "ar"
+              ? "الخادم مش قادر يجيب المنتجات دلوقتي. جرّب تاني بعد شوية."
+              : "The server cannot load the products right now. Please retry shortly."
+            : lang === "ar"
+              ? "تعذر تحميل المتجر. جرّب تاني."
+              : "The store could not load. Please retry."
+      );
       setBootFailed(true);
     } finally {
       setBootLoading(false);
     }
-  }, []);
+  }, [lang]);
 
   useEffect(() => {
     void boot();
@@ -255,6 +274,7 @@ export default function App() {
         <ColdStartLoader
           lang={lang}
           failed={bootFailed}
+          errorMessage={bootError || undefined}
           onRetry={boot}
         />
       ) : isStudioRoute ? (
