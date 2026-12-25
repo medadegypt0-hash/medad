@@ -559,6 +559,17 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
       payload.discountCode = discountCode;
       payload.discountAmountEGPMinor = discountAmountEGPMinor;
     }
+    const editTemplateId = EDIT_TEMPLATE_BY_SLUG[editionSlug] || "";
+    if (editTemplateId) {
+      const editCode = newEditCode();
+      payload.editCode = editCode;
+      await setDoc("editCodes", normalizeEditCode(editCode), {
+        orderCode: code,
+        editionSlug,
+        productId: editTemplateId,
+        createdAt: now,
+      });
+    }
     await setDoc("orders", code, payload);
     void recordStudioEvent("order", `أوردر جديد ${code} — ${customerName}`, {
       kind: "order",
@@ -569,6 +580,66 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
     res.json({ ok: true, code, totalEGPMinor, shippingEGPMinor, discountAmountEGPMinor });
   } catch (err) {
     logRouteFail("/api/orders", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+
+app.get("/api/edit/unlock", publicRateLimiter, async (req: Request, res: Response) => {
+  const code = normalizeEditCode(req.query.code);
+  if (code.length !== 12) {
+    res.status(400).json({ ok: false, reason: "الكود غير صحيح." });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ ok: false, reason: "server credentials missing" });
+    return;
+  }
+  try {
+    const record = await getDoc<{ orderCode?: string; productId?: string }>("editCodes", code);
+    if (!record || !record.orderCode) {
+      res.status(404).json({ ok: false, reason: "الكود غير معروف." });
+      return;
+    }
+    const order = await getDoc<Order>("orders", record.orderCode);
+    if (!order) {
+      res.status(404).json({ ok: false, reason: "الكود غير معروف." });
+      return;
+    }
+    if (order.status !== "paid" && order.status !== "delivered") {
+      res.status(403).json({ ok: false, reason: "الطلب لسه ما اتدفعش." });
+      return;
+    }
+    const productId = record.productId || EDIT_TEMPLATE_BY_SLUG[order.editionSlug] || "";
+    if (!productId) {
+      res.status(404).json({ ok: false, reason: "المنتج ده مش قابل للتعديل." });
+      return;
+    }
+    const templateFile = editTemplatePath(productId);
+    if (!fs.existsSync(templateFile)) {
+      res.status(503).json({ ok: false, reason: "قالب التعديل مش متاح." });
+      return;
+    }
+    const templateJson = fs.readFileSync(templateFile, "utf8");
+    const salt = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(12);
+    const key = crypto.pbkdf2Sync(Buffer.from(code, "utf8"), salt, 200000, 32, "sha256");
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(Buffer.from(`edit:${productId}`, "utf8"));
+    const body = Buffer.concat([cipher.update(templateJson, "utf8"), cipher.final(), cipher.getAuthTag()]);
+    res.json({
+      ok: true,
+      payload: {
+        productId,
+        keyId: order.code,
+        salt: salt.toString("base64"),
+        iterations: 200000,
+        iv: iv.toString("base64"),
+        ct: body.toString("base64"),
+      },
+    });
+  } catch (err) {
+    logRouteFail("/api/edit/unlock", 500, err instanceof Error ? err.message : "err");
     handleServerError(res, err);
   }
 });
@@ -595,6 +666,10 @@ app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: 
       status: order.status,
       statusLabelAr: ORDER_STATUS_LABELS[order.status]?.ar || order.status,
       editionTitle: order.items?.[0]?.title || order.editionSlug,
+      editCode: (order as { editCode?: string }).editCode || null,
+      editProduct: (order as { editCode?: string }).editCode
+        ? EDIT_TEMPLATE_BY_SLUG[order.editionSlug] || null
+        : null,
     });
   } catch (err) {
     logRouteFail("/api/order-status", 500, err instanceof Error ? err.message : "err");
@@ -1818,7 +1893,35 @@ async function start(): Promise<void> {
       server: { middlewareMode: true, hmr: false, watch: null },
       appType: "spa",
     });
-    app.use(vite.middlewares);
+    
+/* ---- editable products: one edit code per order, never a shared one ---- */
+
+const EDIT_TEMPLATE_BY_SLUG: Record<string, string> = {
+  "ramadan-planner-1448": "ramadan",
+};
+const EDIT_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+function newEditCode(): string {
+  const bytes = crypto.randomBytes(12);
+  let out = "";
+  for (let i = 0; i < 12; i += 1) out += EDIT_CODE_ALPHABET[bytes[i] % 32];
+  return `${out.slice(0, 4)}-${out.slice(4, 8)}-${out.slice(8, 12)}`;
+}
+
+function normalizeEditCode(input: unknown): string {
+  return String(input || "")
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, "")
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1")
+    .replace(/U/g, "V");
+}
+
+function editTemplatePath(id: string): string {
+  return path.resolve(process.cwd(), "dist", "edit-templates", `${id}.json`);
+}
+
+app.use(vite.middlewares);
   }
 
   const port = Number(process.env.PORT || 3000);
