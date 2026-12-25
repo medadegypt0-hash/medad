@@ -199,6 +199,19 @@ app.get("/api/config/public", async (_req: Request, res: Response) => {
 // Public Catalog (Read-Only Published Editions)
 // ==================================================
 
+// The list is fetched by every visitor, so it must stay small: it carries text only.
+// Images are base64 data URLs on the edition document, and sending them here made one
+// response about 7 MB, which burned the Firestore quota in a day. The grid now points at
+// /api/editions/:slug/cover, which is cached at the edge, and the full images come from
+// /api/editions/:slug for the one product a buyer actually opens.
+function lightEdition(e: Edition): Edition {
+  return {
+    ...e,
+    coverImageUrl: isValidSlug(e.slug) ? `/api/editions/${e.slug}/cover` : "",
+    previewImages: [],
+  };
+}
+
 app.get("/api/editions", async (_req: Request, res: Response) => {
   if (getCredentialsStatus() === "missing") {
     res.json({ editions: [], credentials: "missing" });
@@ -207,7 +220,48 @@ app.get("/api/editions", async (_req: Request, res: Response) => {
   try {
     const all = await listCollection<Edition>("editions", 100);
     const published = all.filter((e) => e.status === "published" && isValidSlug(e.slug));
-    res.json({ editions: published, credentials: "service-account" });
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
+    res.json({ editions: published.map(lightEdition), credentials: "service-account" });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+// One cover per product, byte-for-byte from the stored data URL. Cached for a day in the
+// browser and an hour at the edge, so a returning visitor costs no Firestore read at all.
+app.get("/api/editions/:slug/cover", async (req: Request, res: Response) => {
+  const slug = String(req.params.slug || "");
+  if (!isValidSlug(slug)) {
+    res.status(400).json({ error: "Invalid edition slug" });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const ed = await getDoc<Edition>("editions", slug);
+    const cover = ed && ed.status === "published" ? String(ed.coverImageUrl || "") : "";
+    if (!cover) {
+      res.status(404).json({ error: "No cover for this edition" });
+      return;
+    }
+    if (!cover.startsWith("data:")) {
+      res.redirect(302, cover);
+      return;
+    }
+    const parsed = /^data:([^;,]+)(;base64)?,([\s\S]*)$/.exec(cover);
+    if (!parsed) {
+      res.status(404).json({ error: "No cover for this edition" });
+      return;
+    }
+    const bytes = parsed[2]
+      ? Buffer.from(parsed[3], "base64")
+      : Buffer.from(decodeURIComponent(parsed[3]), "utf8");
+    res.setHeader("Content-Type", parsed[1] || "image/jpeg");
+    res.setHeader("Content-Length", String(bytes.byteLength));
+    res.setHeader("Cache-Control", "public, max-age=86400, s-maxage=3600");
+    res.end(bytes);
   } catch (err) {
     handleServerError(res, err);
   }
@@ -229,6 +283,7 @@ app.get("/api/editions/:slug", async (req: Request, res: Response) => {
       res.status(404).json({ error: "Edition not found" });
       return;
     }
+    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=600");
     res.json({ edition: ed });
   } catch (err) {
     handleServerError(res, err);
