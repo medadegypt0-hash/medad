@@ -111,37 +111,52 @@ export function OrderDonePage({
           </div>
         )}
 
-        {order && (order as { editCode?: string }).editCode &&
-          (order.status === "paid" || order.status === "delivered") && (
+        {order && (order.status === "paid" || order.status === "delivered") &&
+          (order.downloadUrl || (order as { editCode?: string }).editCode) && (
           <div className="mt-4 rounded-[12px] border border-[rgba(212,175,55,0.25)] bg-[#131A28] p-4 text-[13px]">
-            <p className="text-[#8A93A5]">كود نسختك القابلة للتعديل</p>
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-              <span
-                dir="ltr"
-                className="tabular-nums text-[20px] font-bold tracking-[0.14em] text-[#D4AF37]"
-              >
-                {(order as { editCode?: string }).editCode}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const c = (order as { editCode?: string }).editCode || "";
-                  navigator.clipboard?.writeText(c).catch(() => {});
-                }}
-                className="cursor-pointer rounded-[999px] border border-[rgba(212,175,55,0.3)] px-4 py-2 font-ui text-[12px] text-[#F2EDE3] hover:border-[#D4AF37]"
-              >
-                نسخ كود التعديل
-              </button>
-            </div>
-            <p className="mt-2 leading-relaxed text-[#8A93A5]">
-              افتح محرّر النسخة، اكتب الكود، غيّر الاسم والألوان والكلام، ونزّل الـPDF باسمك.
-            </p>
-            <a
-              href={`/edit.html?p=${encodeURIComponent((order as { editProduct?: string }).editProduct || "ramadan")}`}
-              className="midad-gold-btn mt-3 inline-flex items-center gap-2 px-6 py-3 font-ui text-[12px] font-semibold"
-            >
-              <span>افتح محرّر نسختي</span>
-            </a>
+            {order.downloadUrl && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <span className="text-[#F2EDE3]">نسختك جاهزة</span>
+                <a
+                  href={order.downloadUrl}
+                  className="midad-gold-btn inline-flex items-center gap-2 px-6 py-3 font-ui text-[12px] font-semibold"
+                >
+                  <span>نزّل نسختك</span>
+                </a>
+              </div>
+            )}
+            {(order as { editCode?: string }).editCode && (
+              <div className={order.downloadUrl ? "mt-4 border-t border-[rgba(255,255,255,0.06)] pt-4" : ""}>
+                <p className="text-[#8A93A5]">وكود نسختك القابلة للتعديل</p>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                  <span
+                    dir="ltr"
+                    className="tabular-nums text-[20px] font-bold tracking-[0.14em] text-[#D4AF37]"
+                  >
+                    {(order as { editCode?: string }).editCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = (order as { editCode?: string }).editCode || "";
+                      navigator.clipboard?.writeText(c).catch(() => {});
+                    }}
+                    className="cursor-pointer rounded-[999px] border border-[rgba(212,175,55,0.3)] px-4 py-2 font-ui text-[12px] text-[#F2EDE3] hover:border-[#D4AF37]"
+                  >
+                    نسخ الكود
+                  </button>
+                </div>
+                <p className="mt-2 leading-relaxed text-[#8A93A5]">
+                  افتح محرّر النسخة، اكتب الكود، غيّر الاسم والألوان والكلام، ونزّل الـPDF باسمك.
+                </p>
+                <a
+                  href={`/edit.html?p=${encodeURIComponent((order as { editProduct?: string }).editProduct || "ramadan")}`}
+                  className="mt-3 inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.35)] px-5 py-2.5 font-ui text-[12px] text-[#F2EDE3] hover:border-[#D4AF37]"
+                >
+                  <span>افتح محرّر نسختي</span>
+                </a>
+              </div>
+            )}
           </div>
         )}
 
