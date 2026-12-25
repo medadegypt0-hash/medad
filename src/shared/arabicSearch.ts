@@ -68,13 +68,6 @@ export const STORE_CATEGORIES: StoreCategoryDef[] = [
       return !NIGHTWEAR_RE.test(t) && !MEN_RE.test(t) && !KIDS_RE.test(t);
     },
   },
-  {
-    key: "digital",
-    ar: "إصدارات رقمية",
-    en: "Digital Editions",
-    image: "/images/cat-digital.jpg",
-    test: (ed) => !isPhysicalItem(ed),
-  },
 ];
 
 export function detectCategoryKey(

@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import {
-  BookOpen,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -43,9 +42,9 @@ const HERO_SLIDES = [
     arTitle: "ملابس بيت وأطقم بأسعار واضحة",
     enTitle: "Clothing at Honest Prices",
     arSub:
-      "قمصان نوم وبيجامات وأطقم رجالية وإصدارات رقمية منتقاة، توصيل لكل مصر والدفع للمندوب عند الاستلام للملابس.",
+      "قمصان نوم وبيجامات وأطقم رجالية، توصيل لكل مصر والدفع للمندوب عند الاستلام.",
     enSub:
-      "Nightwear, pyjamas, men's sets and curated digital editions. Delivered across Egypt with cash on delivery for clothing.",
+      "Nightwear, pyjamas and men's sets. Delivered across Egypt with cash on delivery for clothing.",
   },
   {
     arTitle: "صور المنتج زي ما هي",
@@ -97,8 +96,8 @@ export function HomeStorefront({
   }, {});
 
   const flagshipEdition =
-    editions.find((ed) => ed.flagship || ed.slug === "home-budget-planner-2027") ||
-    editions.find((ed) => !isPhysicalItem(ed));
+    editions.find((ed) => ed.flagship && isPhysicalItem(ed)) ||
+    editions.find((ed) => isPhysicalItem(ed));
 
   const filteredEditions = editions.filter((ed) => {
     if (!matchesNormalizedSearch(ed, searchQuery)) return false;
@@ -123,7 +122,7 @@ export function HomeStorefront({
         <div className="relative aspect-[4/5] w-full md:aspect-[16/9] md:max-h-[620px]">
           <img
             src={HERO_IMAGE}
-            alt={ar ? "متجر مداد للملابس والإصدارات الرقمية" : "MIDAD store"}
+            alt={ar ? "متجر مداد للملابس" : "MIDAD store"}
             className="h-full w-full object-cover object-center"
           />
           <div
@@ -200,21 +199,21 @@ export function HomeStorefront({
         </div>
       </section>
 
-      {/* 2. Flagship Digital Product Spotlight */}
+      {/* 2. Featured Product Spotlight */}
       {flagshipEdition && (
         <section className="mx-auto max-w-[1280px] px-4 pt-10 sm:px-5">
           <div className="midad-card grid overflow-hidden border-[rgba(212,175,55,0.4)] md:grid-cols-12">
             <div className="relative bg-[#131A28] md:col-span-5">
               <img
-                src={flagshipEdition.coverImageUrl || "/images/budget-cover.jpg"}
+                src={flagshipEdition.coverImageUrl || "/images/cat-daywear.jpg"}
                 alt={ar ? flagshipEdition.title : flagshipEdition.titleEn || flagshipEdition.title}
                 className="aspect-[4/5] h-full w-full object-cover md:max-h-[420px]"
               />
             </div>
             <div className="flex flex-col justify-center p-6 md:col-span-7 md:p-10">
               <div className="mb-2 inline-flex items-center gap-2 text-[11px] font-ui font-semibold text-[#D4AF37]">
-                <BookOpen className="h-4 w-4" />
-                <span>{ar ? "الإصدار الرقمي الرئيسي" : "Flagship Digital Edition"}</span>
+                <Sparkles className="h-4 w-4" />
+                <span>{ar ? "منتج مميز" : "Featured product"}</span>
               </div>
               <h2 className="font-display text-[24px] font-bold leading-snug text-[#F2EDE3] md:text-[32px]">
                 {ar ? flagshipEdition.title : flagshipEdition.titleEn || flagshipEdition.title}
@@ -357,7 +356,7 @@ export function HomeStorefront({
       <section id="products" className="mx-auto max-w-[1280px] px-4 pt-12 sm:px-5">
         <div className="mb-5 flex items-center justify-between gap-4">
           <h2 className="midad-section-heading text-[20px] md:text-[22px]">
-            {ar ? "إصدارات ومنتجات مختارة" : "Featured Products"}
+            {ar ? "منتجات مختارة" : "Featured Products"}
           </h2>
           <div className="flex items-center gap-3">
             <button
@@ -399,7 +398,6 @@ export function HomeStorefront({
           >
             {filteredEditions.slice(0, 12).map((ed) => {
               const saved = wishlist.includes(ed.slug);
-              const physical = isPhysicalItem(ed);
               const mode = settings.currencyMode || "EGP";
               const egpText = `${formatMinor(ed.priceEGPMinor, "EGP")} ج.م`;
               const usdText =
@@ -416,10 +414,7 @@ export function HomeStorefront({
                       className="block h-full w-full cursor-pointer text-start"
                     >
                       <img
-                        src={
-                          ed.coverImageUrl ||
-                          (physical ? "/images/cat-daywear.jpg" : "/images/cat-digital.jpg")
-                        }
+                        src={ed.coverImageUrl || "/images/cat-daywear.jpg"}
                         alt={ar ? ed.title : ed.titleEn || ed.title}
                         loading="lazy"
                         referrerPolicy="no-referrer"

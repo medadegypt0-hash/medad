@@ -2442,9 +2442,9 @@ async function start(): Promise<void> {
     app.get("*", async (req, res) => {
       const base = getCanonicalBaseUrl(req);
       const reqPath = req.path || "/";
-      let title = "مداد | MIDAD — متجر ملابس وإصدارات رقمية في مصر";
+      let title = "مداد | MIDAD — متجر ملابس أونلاين في مصر";
       let description =
-        "متجر مداد — قمصان نوم وبيجامات وأطقم رجالية بأسعار واضحة مع الدفع عند الاستلام، وإصدارات رقمية جاهزة للتحميل الفوري بعد اعتماد الدفع.";
+        "متجر مداد — قمصان نوم وبيجامات وأطقم رجالية بأسعار واضحة مع الدفع عند الاستلام.";
       let ogImage = `${base}/images/hero-midad.jpg`;
       let jsonLd = "";
 

@@ -21,7 +21,6 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
         { label: ar ? "كل المنتجات" : "All Products", path: "/products" },
         { label: ar ? "قمصان نوم وبيجامات" : "Nightwear & Pyjamas", path: "/products?cat=nightwear" },
         { label: ar ? "رجالي" : "Men's Sets", path: "/products?cat=men" },
-        { label: ar ? "إصدارات رقمية" : "Digital Editions", path: "/products?cat=digital" },
       ],
     },
     {
@@ -123,7 +122,7 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
             )}
             {settings.instapayHandle?.trim() && (
               <span className="rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px]">
-                {ar ? "إنستاباي للمنتجات الرقمية" : "InstaPay (digital)"}
+                {ar ? "إنستاباي" : "InstaPay"}
               </span>
             )}
           </div>
