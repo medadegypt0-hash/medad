@@ -666,6 +666,11 @@ app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: 
       status: order.status,
       statusLabelAr: ORDER_STATUS_LABELS[order.status]?.ar || order.status,
       editionTitle: order.items?.[0]?.title || order.editionSlug,
+      downloadUrl:
+        order.status === "paid" || order.status === "delivered"
+          ? order.downloadUrl ||
+            `/api/download/${createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60)}`
+          : null,
       editCode: (order as { editCode?: string }).editCode || null,
       editProduct: (order as { editCode?: string }).editCode
         ? EDIT_TEMPLATE_BY_SLUG[order.editionSlug] || null
@@ -1859,6 +1864,33 @@ mountOwnerStudio(app);
 // Static / Vite SPA Hosting
 // ==================================================
 
+/* ---- editable products: one edit code per order, never a shared one ---- */
+
+const EDIT_TEMPLATE_BY_SLUG: Record<string, string> = {
+  "ramadan-planner-1448": "ramadan",
+};
+const EDIT_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+function newEditCode(): string {
+  const bytes = crypto.randomBytes(12);
+  let out = "";
+  for (let i = 0; i < 12; i += 1) out += EDIT_CODE_ALPHABET[bytes[i] % 32];
+  return `${out.slice(0, 4)}-${out.slice(4, 8)}-${out.slice(8, 12)}`;
+}
+
+function normalizeEditCode(input: unknown): string {
+  return String(input || "")
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, "")
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1")
+    .replace(/U/g, "V");
+}
+
+function editTemplatePath(id: string): string {
+  return path.resolve(process.cwd(), "dist", "edit-templates", `${id}.json`);
+}
+
 async function start(): Promise<void> {
   const isProd = process.env.NODE_ENV === "production";
   if (isProd) {
@@ -1894,33 +1926,6 @@ async function start(): Promise<void> {
       appType: "spa",
     });
     
-/* ---- editable products: one edit code per order, never a shared one ---- */
-
-const EDIT_TEMPLATE_BY_SLUG: Record<string, string> = {
-  "ramadan-planner-1448": "ramadan",
-};
-const EDIT_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-function newEditCode(): string {
-  const bytes = crypto.randomBytes(12);
-  let out = "";
-  for (let i = 0; i < 12; i += 1) out += EDIT_CODE_ALPHABET[bytes[i] % 32];
-  return `${out.slice(0, 4)}-${out.slice(4, 8)}-${out.slice(8, 12)}`;
-}
-
-function normalizeEditCode(input: unknown): string {
-  return String(input || "")
-    .toUpperCase()
-    .replace(/[^0-9A-Z]/g, "")
-    .replace(/O/g, "0")
-    .replace(/[IL]/g, "1")
-    .replace(/U/g, "V");
-}
-
-function editTemplatePath(id: string): string {
-  return path.resolve(process.cwd(), "dist", "edit-templates", `${id}.json`);
-}
-
 app.use(vite.middlewares);
   }
 
