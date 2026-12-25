@@ -1371,9 +1371,11 @@ export async function runCompanyPass(trigger: "manual" | "tick"): Promise<Compan
   });
   return run;
 }
+// Three hours, not one. Every pass lists tasks, products and editions, and on the free
+// Firestore tier an hourly pass is what exhausted the daily quota on 25 Dec.
 function companyIntervalMinutes(): number {
-  const raw = Number(process.env.COMPANY_INTERVAL_MINUTES ?? 60);
-  if (!Number.isFinite(raw)) return 60;
+  const raw = Number(process.env.COMPANY_INTERVAL_MINUTES ?? 180);
+  if (!Number.isFinite(raw)) return 180;
   return Math.min(Math.max(Math.round(raw), 10), 1440);
 }
 function companyAutoRun(): boolean {
