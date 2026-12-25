@@ -1583,6 +1583,73 @@ app.post("/api/generate/product", requireOwner, async (req: Request, res: Respon
 // Idempotent Publish -> editions/{slug} + Real Artifacts (delivery/{slug}/)
 // ==================================================
 
+// A digital edition must be able to hold its finished file BEFORE it is visible to buyers.
+// Publish is the only thing that used to create an edition document, and it publishes at the
+// same time, so the file always arrived after the product was live. This creates the edition
+// document in draft, and fixes the public slug, so /app/files can attach the file first.
+app.post("/api/studio/products/:id/edition-draft", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const id = String(req.params.id || "");
+    const product = await getDoc<Product>("products", id);
+    if (!product) {
+      res.status(404).json({ error: "Product not found" });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const requested = String(body.slug || "").trim();
+    const slug =
+      isValidSlug(requested)
+        ? requested
+        : product.slug && isValidSlug(product.slug)
+          ? product.slug
+          : toEditionSlug(product.titleEn || product.title, product.id);
+    const coverImageUrl = String(product.designConfig?.coverImageUrl || "");
+    const previewImages = product.designConfig?.previewImages ?? [];
+    assertValidImageOrThrow(coverImageUrl, "coverImageUrl");
+    if (previewImages.length !== 3) {
+      res.status(400).json({ error: "مطلوب 3 صور معاينة بالضبط قبل تجهيز الإصدار" });
+      return;
+    }
+    previewImages.forEach((img, idx) => assertValidImageOrThrow(img, `previewImages[${idx}]`));
+    const now = new Date().toISOString();
+    const existing = await getDoc<Edition>("editions", slug).catch(() => null);
+    await setDoc(
+      "editions",
+      slug,
+      {
+        slug,
+        productId: product.id,
+        type: product.type,
+        title: product.title,
+        titleEn: product.titleEn || product.title,
+        subtitle: product.subtitle || product.designConfig?.coverSubtitle || "",
+        description: product.description,
+        priceEGPMinor: product.priceEGPMinor,
+        priceUSDMinor: product.priceUSDMinor,
+        pages: Number(existing?.pages ?? 0),
+        format: String(existing?.format ?? ""),
+        coverImageUrl,
+        previewImages,
+        features: product.features ?? [],
+        deliveryKind: PRODUCT_TYPE_META[product.type].deliveryKind,
+        downloadPath: String(existing?.downloadPath ?? ""),
+        status: "draft",
+        createdAt: String(existing?.createdAt ?? now),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    await patchDoc("products", product.id, { slug, updatedAt: now });
+    res.json({ ok: true, slug, status: "draft", productId: product.id });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
 app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, res: Response) => {
   if (getCredentialsStatus() === "missing") {
     res.status(503).json({ error: "server credentials missing" });
