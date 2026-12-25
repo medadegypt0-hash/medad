@@ -12,35 +12,57 @@ import {
   type PublicSettings,
 } from "../src/shared/types.ts";
 import { shapeLineForPdf, type ShapedRun } from "./arabicShaper.ts";
+import { assertSafeObjectKey, putArtifactObject } from "./storage.ts";
 
-const DELIVERY_ROOT = path.resolve(process.cwd(), "delivery");
 const FONTS_ROOT = path.resolve(process.cwd(), "assets", "fonts");
 
-// In-memory fallback key if DOWNLOAD_SIGNING_SECRET is not set
-const SIGNING_SECRET =
-  process.env.DOWNLOAD_SIGNING_SECRET || crypto.randomBytes(32).toString("hex");
+export const DOWNLOAD_SIGNING_SECRET_REQUIRED_MESSAGE =
+  "DOWNLOAD_SIGNING_SECRET is required in production";
 
-function resolveSafeSlugDir(slug: string): string {
-  if (!/^[a-z0-9-]{3,80}$/.test(slug)) {
-    throw new Error(`Invalid edition slug for delivery path: ${slug}`);
+let devEphemeralSecret: string | null = null;
+
+export function assertSigningSecret(isProduction = process.env.NODE_ENV === "production"): string {
+  const configured = (process.env.DOWNLOAD_SIGNING_SECRET ?? "").trim();
+  if (configured) return configured;
+  if (isProduction) {
+    console.error(DOWNLOAD_SIGNING_SECRET_REQUIRED_MESSAGE);
+    throw new Error(DOWNLOAD_SIGNING_SECRET_REQUIRED_MESSAGE);
   }
-  fs.mkdirSync(DELIVERY_ROOT, { recursive: true });
-  const target = path.resolve(DELIVERY_ROOT, slug);
-  if (!target.startsWith(DELIVERY_ROOT + path.sep)) {
-    throw new Error("Path traversal blocked");
+  if (!devEphemeralSecret) {
+    devEphemeralSecret = crypto.randomBytes(32).toString("hex");
   }
-  fs.mkdirSync(target, { recursive: true });
-  return target;
+  return devEphemeralSecret;
 }
 
-export function resolveSafeDeliveryFile(slug: string, filename: string): string {
-  const dir = resolveSafeSlugDir(slug);
-  const safeName = path.basename(filename);
-  const target = path.resolve(dir, safeName);
-  if (!target.startsWith(dir + path.sep)) {
-    throw new Error("Path traversal blocked");
+export function enforceSigningSecretOrExit(
+  isProduction = process.env.NODE_ENV === "production"
+): string {
+  try {
+    return assertSigningSecret(isProduction);
+  } catch {
+    process.exit(1);
   }
-  return target;
+}
+
+function getSigningSecret(): string {
+  return assertSigningSecret(process.env.NODE_ENV === "production");
+}
+
+export function buildArtifactObjectKey(slug: string, filename: string): string {
+  if (!/^[a-z0-9-]{3,80}$/.test(slug)) {
+    throw new Error(`Invalid edition slug for artifact key: ${slug}`);
+  }
+  const safeName = path.basename(filename);
+  return assertSafeObjectKey(`artifacts/${slug}/${safeName}`);
+}
+
+export function resolveCandidateArtifactKeys(slug: string): string[] {
+  if (!/^[a-z0-9-]{3,80}$/.test(slug)) return [];
+  return [
+    buildArtifactObjectKey(slug, `${slug}.pdf`),
+    buildArtifactObjectKey(slug, `${slug}.zip`),
+    buildArtifactObjectKey(slug, "course.json"),
+  ];
 }
 
 export function createSignedDownloadToken(
@@ -53,7 +75,7 @@ export function createSignedDownloadToken(
     "base64url"
   );
   const sig = crypto
-    .createHmac("sha256", SIGNING_SECRET)
+    .createHmac("sha256", getSigningSecret())
     .update(payload)
     .digest("base64url");
   return `${payload}.${sig}`;
@@ -66,7 +88,7 @@ export function verifySignedDownloadToken(
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   const expected = crypto
-    .createHmac("sha256", SIGNING_SECRET)
+    .createHmac("sha256", getSigningSecret())
     .update(payload)
     .digest("base64url");
   const sigBuf = Buffer.from(sig);
@@ -192,11 +214,16 @@ function wrapTextLogical(
   return lines;
 }
 
-export async function generateEbookPdf(
+export async function generateEbookPdfBuffer(
   product: Product,
   edition: Edition,
   settings: PublicSettings
-): Promise<{ filePath: string; relativePath: string; bytes: number; pages: number }> {
+): Promise<{
+  buffer: Buffer;
+  filename: string;
+  contentType: string;
+  pages: number;
+}> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.registerFontkit(fontkit);
 
@@ -610,22 +637,53 @@ export async function generateEbookPdf(
   pdfDoc.setSubject(edition.subtitle || edition.description);
 
   const bytes = await pdfDoc.save();
-  const filePath = resolveSafeDeliveryFile(edition.slug, `${edition.slug}.pdf`);
-  fs.writeFileSync(filePath, bytes);
-
+  const filename = `${edition.slug}.pdf`;
   return {
-    filePath,
-    relativePath: `delivery/${edition.slug}/${edition.slug}.pdf`,
-    bytes: bytes.byteLength,
+    buffer: Buffer.from(bytes),
+    filename,
+    contentType: "application/pdf",
     pages: pageCount,
   };
 }
 
-export async function generatePackZip(
+export async function generateEbookPdf(
   product: Product,
   edition: Edition,
   settings: PublicSettings
-): Promise<{ filePath: string; relativePath: string; bytes: number; fileCount: number }> {
+): Promise<{
+  storageKey: string;
+  relativePath: string;
+  filename: string;
+  contentType: string;
+  bytes: number;
+  sha256: string;
+  pages: number;
+}> {
+  const built = await generateEbookPdfBuffer(product, edition, settings);
+  const storageKey = buildArtifactObjectKey(edition.slug, built.filename);
+  const uploaded = await putArtifactObject(storageKey, built.buffer, built.contentType);
+
+  return {
+    storageKey: uploaded.key,
+    relativePath: uploaded.key,
+    filename: built.filename,
+    contentType: built.contentType,
+    bytes: uploaded.bytes,
+    sha256: uploaded.sha256,
+    pages: built.pages,
+  };
+}
+
+export async function generatePackZipBuffer(
+  product: Product,
+  edition: Edition,
+  settings: PublicSettings
+): Promise<{
+  buffer: Buffer;
+  filename: string;
+  contentType: string;
+  fileCount: number;
+}> {
   const zip = new JSZip();
   const licenseLine =
     settings.licenseLine ||
@@ -687,22 +745,52 @@ export async function generatePackZip(
   );
 
   const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-  const filePath = resolveSafeDeliveryFile(edition.slug, `${edition.slug}.zip`);
-  fs.writeFileSync(filePath, buf);
-
+  const filename = `${edition.slug}.zip`;
   return {
-    filePath,
-    relativePath: `delivery/${edition.slug}/${edition.slug}.zip`,
-    bytes: buf.byteLength,
+    buffer: buf,
+    filename,
+    contentType: "application/zip",
     fileCount: product.items.length + 2,
   };
 }
 
-export async function generateCourseArtifact(
+export async function generatePackZip(
   product: Product,
   edition: Edition,
   settings: PublicSettings
-): Promise<{ filePath: string; relativePath: string; bytes: number }> {
+): Promise<{
+  storageKey: string;
+  relativePath: string;
+  filename: string;
+  contentType: string;
+  bytes: number;
+  sha256: string;
+  fileCount: number;
+}> {
+  const built = await generatePackZipBuffer(product, edition, settings);
+  const storageKey = buildArtifactObjectKey(edition.slug, built.filename);
+  const uploaded = await putArtifactObject(storageKey, built.buffer, built.contentType);
+
+  return {
+    storageKey: uploaded.key,
+    relativePath: uploaded.key,
+    filename: built.filename,
+    contentType: built.contentType,
+    bytes: uploaded.bytes,
+    sha256: uploaded.sha256,
+    fileCount: built.fileCount,
+  };
+}
+
+export async function generateCourseBuffer(
+  product: Product,
+  edition: Edition,
+  settings: PublicSettings
+): Promise<{
+  buffer: Buffer;
+  filename: string;
+  contentType: string;
+}> {
   const payload = {
     slug: edition.slug,
     type: "course",
@@ -720,12 +808,76 @@ export async function generateCourseArtifact(
     updatedAt: new Date().toISOString(),
   };
   const json = JSON.stringify(payload, null, 2);
-  const filePath = resolveSafeDeliveryFile(edition.slug, "course.json");
-  fs.writeFileSync(filePath, json, "utf8");
   return {
-    filePath,
-    relativePath: `delivery/${edition.slug}/course.json`,
-    bytes: Buffer.byteLength(json, "utf8"),
+    buffer: Buffer.from(json, "utf8"),
+    filename: "course.json",
+    contentType: "application/json; charset=utf-8",
+  };
+}
+
+export async function generateCourseArtifact(
+  product: Product,
+  edition: Edition,
+  settings: PublicSettings
+): Promise<{
+  storageKey: string;
+  relativePath: string;
+  filename: string;
+  contentType: string;
+  bytes: number;
+  sha256: string;
+}> {
+  const built = await generateCourseBuffer(product, edition, settings);
+  const storageKey = buildArtifactObjectKey(edition.slug, built.filename);
+  const uploaded = await putArtifactObject(storageKey, built.buffer, built.contentType);
+  return {
+    storageKey: uploaded.key,
+    relativePath: uploaded.key,
+    filename: built.filename,
+    contentType: built.contentType,
+    bytes: uploaded.bytes,
+    sha256: uploaded.sha256,
+  };
+}
+
+export async function buildEditionArtifactBuffer(
+  product: Product,
+  edition: Edition,
+  settings: PublicSettings
+): Promise<{
+  buffer: Buffer;
+  filename: string;
+  contentType: string;
+  pages: number;
+  artifactKind: string;
+}> {
+  if (product.type === "ebook") {
+    const res = await generateEbookPdfBuffer(product, edition, settings);
+    return {
+      buffer: res.buffer,
+      filename: res.filename,
+      contentType: res.contentType,
+      pages: res.pages,
+      artifactKind: "pdf",
+    };
+  }
+  if (product.type === "course") {
+    const res = await generateCourseBuffer(product, edition, settings);
+    return {
+      buffer: res.buffer,
+      filename: res.filename,
+      contentType: res.contentType,
+      pages: product.items.length,
+      artifactKind: "course",
+    };
+  }
+  const res = await generatePackZipBuffer(product, edition, settings);
+  return {
+    buffer: res.buffer,
+    filename: res.filename,
+    contentType: res.contentType,
+    pages: product.items.length,
+    artifactKind: "zip",
   };
 }
 
@@ -733,30 +885,27 @@ export async function buildEditionArtifact(
   product: Product,
   edition: Edition,
   settings: PublicSettings
-): Promise<{ relativePath: string; pages: number; artifactKind: string; bytes: number }> {
-  if (product.type === "ebook") {
-    const res = await generateEbookPdf(product, edition, settings);
-    return {
-      relativePath: res.relativePath,
-      pages: res.pages,
-      artifactKind: "pdf",
-      bytes: res.bytes,
-    };
-  }
-  if (product.type === "course") {
-    const res = await generateCourseArtifact(product, edition, settings);
-    return {
-      relativePath: res.relativePath,
-      pages: product.items.length,
-      artifactKind: "course",
-      bytes: res.bytes,
-    };
-  }
-  const res = await generatePackZip(product, edition, settings);
+): Promise<{
+  storageKey: string;
+  relativePath: string;
+  filename: string;
+  contentType: string;
+  pages: number;
+  artifactKind: string;
+  bytes: number;
+  sha256: string;
+}> {
+  const built = await buildEditionArtifactBuffer(product, edition, settings);
+  const storageKey = buildArtifactObjectKey(edition.slug, built.filename);
+  const uploaded = await putArtifactObject(storageKey, built.buffer, built.contentType);
   return {
-    relativePath: res.relativePath,
-    pages: product.items.length,
-    artifactKind: "zip",
-    bytes: res.bytes,
+    storageKey: uploaded.key,
+    relativePath: uploaded.key,
+    filename: built.filename,
+    contentType: built.contentType,
+    pages: built.pages,
+    artifactKind: built.artifactKind,
+    bytes: uploaded.bytes,
+    sha256: uploaded.sha256,
   };
 }

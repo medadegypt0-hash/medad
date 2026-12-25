@@ -8,59 +8,25 @@ service cloud.firestore {
     function validSlug(s) { return s is string && s.matches('^[a-z0-9-]{3,80}$'); }
     function isMoney(v) { return v is int && v >= 0; }
 
+    // Public storefront can read published editions only.
     match /editions/{slug} {
-      allow read: if validSlug(slug);
+      allow read: if validSlug(slug) && resource.data.status == 'published';
       allow write: if isOwner() && validSlug(slug) && isMoney(request.resource.data.priceEGPMinor);
     }
+
     match /settings/{docId} { allow read: if true; allow write: if isOwner(); }
     match /products/{id} { allow read, write: if isOwner(); }
-    match /discounts/{code} { allow read: if true; allow write: if isOwner(); }
     match /ai_usage/{day} { allow read, write: if isOwner(); }
     match /reply_threads/{id} { allow read, write: if isOwner(); }
 
+    // Phase 1 Safe Sales: ALL order and discount reads/writes are server-only.
+    // Publish these rules ONLY AFTER the new server is deployed and live.
+    match /discounts/{code} {
+      allow read, write: if false;
+    }
+
     match /orders/{code} {
-      allow get: if code.matches('^MDD-[A-Z0-9]{12}$') || isOwner();
-      allow list, delete: if isOwner();
-      allow create: if code.matches('^MDD-[A-Z0-9]{12}$') && validOrder(code);
-      allow update: if isOwner()
-        && request.resource.data.code == resource.data.code
-        && request.resource.data.totalEGPMinor == resource.data.totalEGPMinor
-        && request.resource.data.status in ['pending_review','awaiting_transfer','paid','delivered','rejected','refunded'];
-    }
-
-    function validOrder(code) {
-      let d = request.resource.data;
-      return d.keys().hasAll(['code','editionSlug','items','totalEGPMinor','customerName','customerContact','status','createdAt'])
-        && d.keys().hasOnly(['code','editionSlug','items','totalEGPMinor','currency','discountCode','discountAmountEGPMinor','paymentMethod','customerName','customerContact','customerEmail','customerPhone','receiptUrl','status','downloadUrl','rejectionReason','paidAt','createdAt','updatedAt'])
-        && d.code == code
-        && validSlug(d.editionSlug)
-        && d.items is list && d.items.size() == 1
-        && d.items[0].productId == d.editionSlug
-        && d.items[0].qty == 1
-        && isMoney(d.items[0].priceMinor) && d.items[0].priceMinor > 0
-        && isMoney(d.totalEGPMinor)
-        && d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 120
-        && d.customerContact is string && d.customerContact.size() >= 1 && d.customerContact.size() <= 160
-        && (!('receiptUrl' in d) || d.receiptUrl == null || (d.receiptUrl is string && d.receiptUrl.size() <= 380000))
-        && (!('paymentMethod' in d) || d.paymentMethod in ['instapay','wallet','card','bank'])
-        && d.status in ['pending_review','awaiting_transfer']
-        && d.createdAt == request.time
-        && priceMatches(d);
-    }
-
-    function priceMatches(d) {
-      let ed = get(/databases/$(database)/documents/editions/$(d.editionSlug)).data;
-      let hasDiscount = ('discountCode' in d) && d.discountCode is string && d.discountCode != '';
-      let disc = ('discountAmountEGPMinor' in d) ? d.discountAmountEGPMinor : 0;
-      return ed.status == 'published'
-        && isMoney(ed.priceEGPMinor) && ed.priceEGPMinor > 0
-        && d.items[0].priceMinor == ed.priceEGPMinor
-        && ((!hasDiscount && disc == 0 && d.totalEGPMinor == ed.priceEGPMinor)
-            || (hasDiscount
-                && exists(/databases/$(database)/documents/discounts/$(d.discountCode))
-                && get(/databases/$(database)/documents/discounts/$(d.discountCode)).data.active == true
-                && disc >= 0 && disc <= ed.priceEGPMinor
-                && d.totalEGPMinor == ed.priceEGPMinor - disc));
+      allow read, write: if false;
     }
   }
 }

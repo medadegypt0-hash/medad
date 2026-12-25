@@ -39,6 +39,21 @@ if (!serverJs.includes(dbGuard)) {
   console.log("[verify-build] OK: server.js contains exact R1 FIRESTORE_DATABASE_ID guard");
 }
 
+const secretGuard = "DOWNLOAD_SIGNING_SECRET is required in production";
+if (!serverJs.includes(secretGuard)) {
+  console.error(`[verify-build] FAIL: server.js missing signing secret guard: ${secretGuard}`);
+  failed = true;
+} else {
+  console.log("[verify-build] OK: server.js contains DOWNLOAD_SIGNING_SECRET production guard");
+}
+
+if (!serverJs.includes("/api/order-done")) {
+  console.error("[verify-build] FAIL: server.js missing /api/order-done endpoint");
+  failed = true;
+} else {
+  console.log("[verify-build] OK: server.js contains /api/order-done endpoint");
+}
+
 if (failed) {
   process.exit(1);
 }

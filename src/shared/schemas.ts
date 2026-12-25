@@ -118,3 +118,28 @@ export const generateProductRequestSchema = z.object({
   targetMarket: z.enum(["EG", "GULF", "WORLD"]),
   itemCount: z.number().int().min(3).max(20),
 });
+
+export const FORBIDDEN_ORDER_FIELDS = [
+  "totalEGPMinor",
+  "subtotalEGPMinor",
+  "priceMinor",
+  "priceEGPMinor",
+  "priceUSDMinor",
+  "discountAmountEGPMinor",
+  "status",
+  "paidAt",
+  "downloadUrl",
+  "code",
+  "items",
+] as const;
+
+export const createOrderRequestSchema = z.object({
+  editionSlug: z.string().regex(/^[a-z0-9-]{3,80}$/),
+  customerName: z.string().trim().min(1).max(120),
+  customerContact: z.string().trim().min(1).max(160),
+  customerEmail: z.string().trim().max(160).optional().default(""),
+  customerPhone: z.string().trim().max(40).optional().default(""),
+  paymentMethod: z.enum(["instapay", "wallet", "card", "bank"]).default("instapay"),
+  discountCode: z.string().trim().max(40).optional().default(""),
+  receiptUrl: z.string().max(490_000).nullable().optional(),
+});

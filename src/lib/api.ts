@@ -7,6 +7,7 @@ export interface HealthResponse {
   projectId: string;
   firestoreDatabaseId: string;
   credentials: "service-account" | "missing";
+  generatorEnabled?: boolean;
 }
 
 export interface PublicConfigResponse {
@@ -15,6 +16,7 @@ export interface PublicConfigResponse {
   credentials: "service-account" | "missing";
   settings: PublicSettings;
   siteUrl: string;
+  generatorEnabled?: boolean;
 }
 
 export async function fetchWithTimeout(
@@ -245,6 +247,66 @@ export async function apiGetOrderStatus(code: string) {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data as { code: string; status: string; statusLabelAr: string; editionTitle: string };
+}
+
+export interface CreateOrderResponse {
+  ok: true;
+  code: string;
+  editionSlug: string;
+  status: string;
+  subtotalEGPMinor: number;
+  discountCode?: string;
+  discountAmountEGPMinor: number;
+  totalEGPMinor: number;
+  currency: "EGP";
+  createdAt: string;
+}
+
+export async function apiCreateOrder(payload: {
+  editionSlug: string;
+  customerName: string;
+  customerContact: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  paymentMethod: "instapay" | "wallet" | "card" | "bank";
+  discountCode?: string;
+  receiptUrl?: string | null;
+}): Promise<CreateOrderResponse> {
+  const res = await fetchWithTimeout("/api/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(
+      data.error || "لم نتمكن من إتمام الطلب: بيانات الطلب غير متطابقة. أعد المحاولة أو راسلنا."
+    );
+  }
+  return data as CreateOrderResponse;
+}
+
+export interface OrderDoneSummary {
+  code: string;
+  editionSlug: string;
+  editionTitle: string;
+  status: import("../shared/types").OrderStatus;
+  statusLabelAr: string;
+  subtotalEGPMinor: number;
+  discountCode?: string;
+  discountAmountEGPMinor: number;
+  totalEGPMinor: number;
+  currency: "EGP" | "USD";
+  paymentMethod?: string;
+  createdAt: string;
+}
+
+export async function apiGetOrderDone(code: string): Promise<OrderDoneSummary | null> {
+  const res = await fetchWithTimeout(`/api/order-done/${encodeURIComponent(code)}`);
+  if (res.status === 404) return null;
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data as OrderDoneSummary;
 }
 
 export interface AssistantReplyPayload {

@@ -8,7 +8,11 @@ import {
   type PublicSettings,
 } from "../src/shared/types.ts";
 
-const DEFAULT_MODEL = "gemini-helium";
+const DEFAULT_MODEL = (
+  process.env.MIDAD_AI_MODEL ||
+  process.env.GEMINI_MODEL ||
+  "gemini-helium"
+).trim();
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();

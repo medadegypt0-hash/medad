@@ -12,7 +12,7 @@ export type ProductType =
 export type ProductLanguage = "ar" | "en";
 export type TargetMarket = "EG" | "GULF" | "WORLD";
 export type ProductStatus = "draft" | "ready" | "published";
-export type EditionStatus = "draft" | "published";
+export type EditionStatus = "draft" | "published" | "unpublished";
 export type DeliveryKind = "file" | "bundle" | "course";
 
 export type OrderStatus =
@@ -54,8 +54,25 @@ export interface DesignConfig {
   accentRule?: boolean;
 }
 
+export interface AiDisclosure {
+  text: boolean | string;
+  images: boolean | string;
+  translation: boolean | string;
+}
+
+export interface IngestedFile {
+  name: string;
+  url: string;
+  sha256: string;
+  mime: string;
+  bytes: number;
+  storageKey?: string;
+  storageStatus: "stored" | "unconfigured";
+}
+
 export interface Product {
   id: string;
+  externalId?: string;
   type: ProductType;
   title: string;
   titleEn: string;
@@ -67,6 +84,8 @@ export interface Product {
   items: ProductItem[];
   features?: string[];
   assets: ProductAsset[];
+  ingestedFiles?: IngestedFile[];
+  aiDisclosure?: AiDisclosure;
   designConfig: DesignConfig;
   status: ProductStatus;
   priceEGPMinor: number;
@@ -74,6 +93,7 @@ export interface Product {
   slug?: string;
   deliveryKind?: DeliveryKind;
   downloadPath?: string;
+  deletedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -95,7 +115,10 @@ export interface Edition {
   features: string[];
   deliveryKind: DeliveryKind;
   downloadPath: string;
+  artifactContentType?: string;
+  artifactFilename?: string;
   status: EditionStatus;
+  unpublishedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -118,6 +141,7 @@ export interface Order {
   code: string;
   editionSlug: string;
   items: OrderItem[];
+  subtotalEGPMinor?: number;
   totalEGPMinor: number;
   /** Shipping the customer pays the courier on delivery, added on top of the product price. */
   shippingEGPMinor?: number;
@@ -132,6 +156,9 @@ export interface Order {
   customerPhone?: string;
   receiptUrl?: string | null;
   status: OrderStatus;
+  artifactKey?: string;
+  artifactContentType?: string;
+  artifactFilename?: string;
   downloadUrl?: string;
   downloadCount?: number;
   lastDownloadedAt?: string;
@@ -264,6 +291,7 @@ export const STATUS_LABELS: Record<ProductStatus | EditionStatus, { ar: string; 
   draft: { ar: "مسودة", en: "Draft" },
   ready: { ar: "جاهز للنشر", en: "Ready" },
   published: { ar: "منشور", en: "Published" },
+  unpublished: { ar: "غير منشور", en: "Unpublished" },
 };
 
 export function isContentChapterItem(item: ProductItem): item is ContentChapterItem {
