@@ -312,6 +312,37 @@ function logFirestoreError(
   );
 }
 
+type DocCacheEntry = { at: number; data: unknown };
+const docCache = new Map<string, DocCacheEntry>();
+
+/**
+ * Read-through cache for single documents that barely change, such as the public settings.
+ * Same rules as listCollectionCached: short TTL, last good copy on failure, and never for
+ * money or order state.
+ */
+export async function getDocCached<T = Record<string, unknown>>(
+  collection: string,
+  docId: string,
+  ttlMs = 60_000
+): Promise<T | null> {
+  const key = `${collection}:${docId}`;
+  const hit = docCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data as T | null;
+  try {
+    const data = await getDoc<T>(collection, docId);
+    docCache.set(key, { at: Date.now(), data });
+    return data;
+  } catch (err) {
+    if (hit) {
+      console.error(
+        `[firestore] get ${collection}/${docId} failed, serving cached copy from ${new Date(hit.at).toISOString()}`
+      );
+      return hit.data as T | null;
+    }
+    throw err;
+  }
+}
+
 export async function getDoc<T = Record<string, unknown>>(
   collection: string,
   docId: string
