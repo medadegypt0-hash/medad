@@ -50,8 +50,10 @@ import {
   enforceDatabaseIdOrExit,
   getCredentialsStatus,
   getDoc,
+  getDocCached,
   getFirestoreConfig,
   listCollection,
+  listCollectionCached,
   patchDoc,
   setDoc,
 } from "./server/firestore.ts";
@@ -132,7 +134,7 @@ async function readSettingsOrDefault(): Promise<PublicSettings> {
     return { ...DEFAULT_PUBLIC_SETTINGS, adminEmails: getOwnerEmails() };
   }
   try {
-    const doc = await getDoc<PublicSettings>("settings", "public");
+    const doc = await getDocCached<PublicSettings>("settings", "public", 60_000);
     return doc ? { ...DEFAULT_PUBLIC_SETTINGS, ...doc } : { ...DEFAULT_PUBLIC_SETTINGS };
   } catch {
     return { ...DEFAULT_PUBLIC_SETTINGS };
@@ -238,7 +240,9 @@ app.get("/api/editions", async (_req: Request, res: Response) => {
     return;
   }
   try {
-    const all = await listCollection<Edition>("editions", 100);
+    // One listing serves every storefront view for the next 30s: a 100-document list per page
+    // view is what exhausts a free-tier read quota.
+    const all = await listCollectionCached<Edition>("editions", 100, 30_000);
     const published = all
       .filter((e) => e.status === "published" && isValidSlug(e.slug))
       .sort((a, b) => {
@@ -827,7 +831,7 @@ app.post("/api/assistant", publicRateLimiter, async (req: Request, res: Response
 
   if (getCredentialsStatus() === "service-account") {
     try {
-      const all = await listCollection<Edition>("editions", 100);
+      const all = await listCollectionCached<Edition>("editions", 100, 30_000);
       editions = all.filter((e) => e.status === "published" && isValidSlug(e.slug));
     } catch (err) {
       logRouteFail("/api/assistant", 502, err instanceof Error ? err.message : "editions_read");
@@ -2350,7 +2354,7 @@ app.get("/sitemap.xml", async (req: Request, res: Response) => {
   let editionUrls: Array<{ loc: string; lastmod: string }> = [];
   if (getCredentialsStatus() === "service-account") {
     try {
-      const all = await listCollection<Edition>("editions", 200);
+      const all = await listCollectionCached<Edition>("editions", 200, 60_000);
       editionUrls = all
         .filter((e) => e.status === "published" && isValidSlug(e.slug))
         .map((e) => ({
