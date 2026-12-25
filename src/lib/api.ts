@@ -48,7 +48,11 @@ export async function fetchPublicEditions(): Promise<{
   credentials: "service-account" | "missing";
 }> {
   const res = await fetchWithTimeout("/api/editions", {}, 75_000);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status}`) as Error & { status: number };
+    err.status = res.status;
+    throw err;
+  }
   return (await res.json()) as {
     editions: Edition[];
     credentials: "service-account" | "missing";
