@@ -1,4 +1,5 @@
-import type { PublicSettings } from "../shared/types";
+import { MessageCircle } from "lucide-react";
+import { buildWhatsappHref, type PublicSettings } from "../shared/types";
 
 interface StoreFooterProps {
   lang: "ar" | "en";
@@ -7,48 +8,49 @@ interface StoreFooterProps {
 }
 
 export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
+  const ar = lang === "ar";
+  const waHref = buildWhatsappHref(
+    settings.whatsappNumber,
+    ar ? "مرحباً مداد، أحتاج مساعدة." : "Hello MIDAD, I need help."
+  );
+
   const cols = [
     {
-      title: lang === "ar" ? "الأقسام" : "Catalog",
+      title: ar ? "الأقسام" : "Catalog",
       links: [
-        { label: lang === "ar" ? "قمصان نوم" : "Nightwear", path: "/#products" },
-        { label: lang === "ar" ? "بيجامات" : "Pyjamas", path: "/#products" },
-        { label: lang === "ar" ? "أطقم رجالية" : "Men's Sets", path: "/#products" },
-        { label: lang === "ar" ? "كل المنتجات" : "All Products", path: "/#products" },
+        { label: ar ? "كل المنتجات" : "All Products", path: "/products" },
+        { label: ar ? "قمصان نوم وبيجامات" : "Nightwear & Pyjamas", path: "/products?cat=nightwear" },
+        { label: ar ? "رجالي" : "Men's Sets", path: "/products?cat=men" },
+        { label: ar ? "إصدارات رقمية" : "Digital Editions", path: "/products?cat=digital" },
       ],
     },
     {
-      title: lang === "ar" ? "مداد" : "MIDAD",
+      title: ar ? "مداد" : "MIDAD",
       links: [
-        { label: lang === "ar" ? "عن مداد" : "About", path: "/#trust" },
-        { label: lang === "ar" ? "طلبات الجملة" : "Bulk Orders", path: "/#custom" },
-        { label: lang === "ar" ? "الدفع والتوصيل" : "Payment & Delivery", path: "/#footer" },
-        { label: lang === "ar" ? "الاستوديو للمالك" : "Owner Studio", path: "/app/today" },
+        { label: ar ? "تتبّع طلبك" : "Track Order", path: "/track" },
+        { label: ar ? "طلبات الجملة" : "Bulk Orders", path: "/#custom" },
+        { label: ar ? "عن مداد" : "About", path: "/#trust" },
+        { label: ar ? "استوديو المالك" : "Owner Studio", path: "/app/today" },
       ],
     },
     {
-      title: lang === "ar" ? "السياسات" : "Policies",
+      title: ar ? "السياسات" : "Policies",
       links: [
-        { label: lang === "ar" ? "الاستبدال والاسترجاع" : "Returns & Refunds", path: "/returns" },
-        { label: lang === "ar" ? "الشروط والأحكام" : "Terms & Conditions", path: "/#footer" },
-        { label: lang === "ar" ? "الخصوصية" : "Privacy", path: "/#footer" },
-        { label: lang === "ar" ? "الدعم الفني" : "Support", path: "/#footer" },
+        { label: ar ? "الاستبدال والاسترجاع" : "Returns & Refunds", path: "/returns" },
+        { label: ar ? "الشحن والتوصيل" : "Shipping & Delivery", path: "/shipping" },
+        { label: ar ? "الشروط والأحكام" : "Terms & Conditions", path: "/terms" },
+        { label: ar ? "سياسة الخصوصية" : "Privacy Policy", path: "/privacy" },
       ],
     },
     {
-      title: lang === "ar" ? "التواصل" : "Contact",
+      title: ar ? "التواصل والدعم" : "Contact & Support",
       links: [
+        { label: ar ? "مركز الدعم" : "Support Center", path: "/support" },
         {
           label:
             settings.supportEmail ||
-            (lang === "ar" ? "عبر صفحة الدعم" : "Via support page"),
-          path: "/#footer",
-        },
-        {
-          label:
-            settings.whatsappNumber ||
-            (lang === "ar" ? "خدمة عملاء بالعربي" : "Arabic & English support"),
-          path: "/#footer",
+            (ar ? "البريد غير مضاف بعد" : "Email not set yet"),
+          path: "/support",
         },
       ],
     },
@@ -59,25 +61,38 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
       id="footer"
       className="mt-16 border-t border-[rgba(212,175,55,0.18)] bg-[#070A12]"
     >
-      <div className="mx-auto max-w-[1280px] px-5 py-12">
+      <div className="mx-auto max-w-[1280px] px-4 py-12 sm:px-5">
         <div className="grid grid-cols-2 gap-8 md:grid-cols-4">
           {cols.map((col) => (
             <div key={col.title}>
               <h3 className="mb-4 font-ui text-[11px] font-semibold tracking-[0.12em] text-[#D4AF37]">
                 {col.title}
               </h3>
-              <ul className="space-y-2.5">
+              <ul className="space-y-1.5">
                 {col.links.map((link) => (
                   <li key={link.label}>
                     <button
                       type="button"
                       onClick={() => onNavigate(link.path)}
-                      className="cursor-pointer text-[13px] text-[#C9C3B6] transition-colors hover:text-[#F2EDE3] text-start"
+                      className="min-h-[36px] cursor-pointer text-start text-[13px] text-[#C9C3B6] transition-colors hover:text-[#F2EDE3]"
                     >
                       {link.label}
                     </button>
                   </li>
                 ))}
+                {col.title === (ar ? "التواصل والدعم" : "Contact & Support") && waHref && (
+                  <li className="pt-1">
+                    <a
+                      href={waHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] border border-[rgba(212,175,55,0.35)] bg-[#0F1420] px-3.5 text-[12px] text-[#D4AF37] transition-colors hover:border-[#D4AF37]"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>{settings.whatsappNumber}</span>
+                    </a>
+                  </li>
+                )}
               </ul>
             </div>
           ))}
@@ -89,20 +104,26 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
               مداد
             </span>
             <span className="midad-wordmark-latin mt-1">MEDAD</span>
+            {settings.legalName && (
+              <p className="mt-2 text-[11px] text-[#8A93A5]">
+                {settings.legalName}
+                {settings.commercialRegister ? ` · س.ت: ${settings.commercialRegister}` : ""}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[12px] text-[#C9C3B6]">
             <span className="rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px]">
-              {lang === "ar" ? "الدفع عند الاستلام" : "Cash on Delivery"}
+              {ar ? "الدفع عند الاستلام" : "Cash on Delivery"}
             </span>
             {settings.cardEnabled === true && (
               <span className="rounded-[10px] border border-[rgba(255,255,255,0.06)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px] text-[#8A93A5]">
-                {lang === "ar" ? "بطاقة" : "Card"}
+                {ar ? "بطاقة" : "Card"}
               </span>
             )}
-            {settings.bankNote?.trim() && (
+            {settings.instapayHandle?.trim() && (
               <span className="rounded-[10px] border border-[rgba(212,175,55,0.18)] bg-[#0F1420] px-3.5 py-1.5 font-ui text-[11px]">
-                {lang === "ar" ? "تحويل بنكي" : "Bank transfer"}
+                {ar ? "إنستاباي للمنتجات الرقمية" : "InstaPay (digital)"}
               </span>
             )}
           </div>

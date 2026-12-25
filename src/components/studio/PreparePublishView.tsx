@@ -246,9 +246,9 @@ export function PreparePublishView({
           <div className="mt-6 flex items-center justify-end gap-3 border-t border-[rgba(255,255,255,0.06)] pt-5">
             <button
               type="button"
-              disabled={publishing || !confirmed || Boolean(priceError)}
+              disabled={publishing || !confirmed || Boolean(priceError) || parsedEGP <= 0}
               onClick={handlePublish}
-              className="midad-gold-btn inline-flex cursor-pointer items-center gap-2 px-7 py-3 font-ui text-[12px] font-semibold"
+              className="midad-gold-btn inline-flex cursor-pointer items-center gap-2 px-7 py-3 font-ui text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
               <FileCheck2 className="h-4 w-4" />
               <span>

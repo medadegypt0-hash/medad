@@ -23,6 +23,11 @@ type FormState = {
   walletNumber: string;
   bankNote: string;
   deliveryTimeNote: string;
+  legalName: string;
+  commercialRegister: string;
+  taxId: string;
+  returnAddress: string;
+  refundWindowDays: string;
 };
 
 function toForm(settings: PublicSettings): FormState {
@@ -35,6 +40,11 @@ function toForm(settings: PublicSettings): FormState {
     walletNumber: settings.walletNumber || "",
     bankNote: settings.bankNote || "",
     deliveryTimeNote: settings.deliveryTimeNote || "",
+    legalName: settings.legalName || "",
+    commercialRegister: settings.commercialRegister || "",
+    taxId: settings.taxId || "",
+    returnAddress: settings.returnAddress || "",
+    refundWindowDays: settings.refundWindowDays ? String(settings.refundWindowDays) : "14",
   };
 }
 
@@ -61,6 +71,12 @@ export function SettingsView({ lang, firebaseConfig, settings, onSaved }: Settin
     if (form.instapayHandle.trim() && form.instapayHandle.trim().length < 3) {
       return ar ? "حساب إنستاباي غير صحيح." : "InstaPay handle is not valid.";
     }
+    const days = Number(form.refundWindowDays || "14");
+    if (!Number.isFinite(days) || days < 14 || days > 90) {
+      return ar
+        ? "مدة الاسترجاع يجب أن تكون ١٤ يوماً على الأقل وفق القانون المصري."
+        : "Refund window must be at least 14 days.";
+    }
     return null;
   };
 
@@ -83,6 +99,11 @@ export function SettingsView({ lang, firebaseConfig, settings, onSaved }: Settin
         walletNumber: form.walletNumber.trim(),
         bankNote: form.bankNote.trim(),
         deliveryTimeNote: form.deliveryTimeNote.trim(),
+        legalName: form.legalName.trim(),
+        commercialRegister: form.commercialRegister.trim(),
+        taxId: form.taxId.trim(),
+        returnAddress: form.returnAddress.trim(),
+        refundWindowDays: String(Math.max(14, Math.round(Number(form.refundWindowDays || "14")))),
       };
       await savePublicSettings(firebaseConfig, patch);
       onSaved({ ...settings, ...patch });
@@ -259,6 +280,47 @@ export function SettingsView({ lang, firebaseConfig, settings, onSaved }: Settin
             : "Shown on product and checkout pages."
         )}
         {field("brandName", "اسم المتجر", "Brand name", "مداد | MIDAD")}
+      </section>
+
+      <section className="midad-card space-y-4 p-6">
+        <h2 className="font-display text-[19px] font-bold text-[#F2EDE3]">
+          {ar ? "البيانات القانونية للمتجر" : "Legal seller identity"}
+        </h2>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {field(
+            "legalName",
+            "الاسم القانوني / اسم الشركة",
+            "Legal name",
+            ar ? "مثال: مؤسسة مداد للتجارة" : "Legal entity name",
+            ar ? "يظهر في الفوتر وصفحات السياسات." : "Shown in footer and policy pages."
+          )}
+          {field(
+            "commercialRegister",
+            "رقم السجل التجاري",
+            "Commercial register",
+            "—",
+            ar ? "يظهر للعميل في صفحات السياسات لرفع الثقة والالتزام القانوني." : "Shown on policy pages."
+          )}
+          {field(
+            "taxId",
+            "رقم البطاقة الضريبية",
+            "Tax ID",
+            "—"
+          )}
+          {field(
+            "refundWindowDays",
+            "مدة الاسترجاع (أيام)",
+            "Refund window (days)",
+            "14",
+            ar ? "الحد الأدنى القانوني في مصر ١٤ يوماً." : "Minimum 14 days under Egyptian law."
+          )}
+        </div>
+        {field(
+          "returnAddress",
+          "عنوان الاستبدال والاسترجاع",
+          "Return address",
+          ar ? "المدينة، الحي، الشارع" : "City, district, street"
+        )}
       </section>
 
       <div className="flex items-start gap-2 rounded-[10px] border border-[rgba(255,255,255,0.06)] bg-[#0F1420] px-4 py-3 text-[12px] text-[#8A93A5]">

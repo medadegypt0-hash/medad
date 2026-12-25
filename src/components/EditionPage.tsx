@@ -5,6 +5,7 @@ import {
   ChevronRight,
   FileCheck2,
   Headphones,
+  MessageCircle,
   RefreshCcw,
   ShieldCheck,
   X,
@@ -12,7 +13,14 @@ import {
 } from "lucide-react";
 import { formatMinor } from "../shared/money";
 import { shippingSummaryAr } from "../shared/shipping";
-import { PRODUCT_TYPE_META, type Edition, type PublicSettings } from "../shared/types";
+import {
+  CLOTHING_SIZES,
+  PRODUCT_TYPE_META,
+  buildWhatsappHref,
+  isPhysicalItem,
+  type Edition,
+  type PublicSettings,
+} from "../shared/types";
 import { ColdStartLoader } from "./ColdStartLoader";
 import { readPublicEditionFromFirestore } from "../lib/clientFirestore";
 import { apiGetPublicEdition } from "../lib/api";
@@ -66,9 +74,12 @@ export function EditionPage({
   credentialsMissing,
   onNavigate,
 }: EditionPageProps) {
+  const ar = lang === "ar";
   const [edition, setEdition] = useState<Edition | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [selectedSize, setSelectedSize] = useState("");
+  const [sizeErr, setSizeErr] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [showStickyBar, setShowStickyBar] = useState(false);
   const heroRef = useRef<HTMLDivElement>(null);
@@ -79,9 +90,10 @@ export function EditionPage({
     let active = true;
     setLoading(true);
     setNotFound(false);
+    setSelectedSize("");
+    setSizeErr(null);
 
     (async () => {
-      // Try direct Firestore read first per Part 1, then fallback to public API
       let found = await readPublicEditionFromFirestore(firebaseCfg, slug);
       if (!found && !credentialsMissing) {
         try {
@@ -106,26 +118,24 @@ export function EditionPage({
     };
   }, [slug, firebaseCfg, credentialsMissing]);
 
-  // Sticky mobile buy bar appears after hero scrolls away
   useEffect(() => {
     const el = heroRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
     const obs = new IntersectionObserver(
-      (entries) => {
-        setShowStickyBar(!entries[0].isIntersecting);
-      },
+      (entries) => setShowStickyBar(!entries[0].isIntersecting),
       { threshold: 0.05 }
     );
     obs.observe(el);
     return () => obs.disconnect();
   }, [edition]);
 
-  // Lightbox scroll lock + keyboard navigation
   const previews = edition?.previewImages ?? [];
-  // A shipped product is not a page count: the item chip only makes sense for digital editions.
-  const isPhysicalEdition = (edition as { physical?: boolean } | null)?.physical === true;
+  const isPhysicalEdition = Boolean(edition && isPhysicalItem(edition));
+  const availableSizes =
+    edition?.sizes && edition.sizes.length > 0 ? edition.sizes : CLOTHING_SIZES;
+
   useEffect(() => {
-    if (lightboxIdx === null) return;
+    if (lightboxIdx === null || previews.length === 0) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
@@ -134,11 +144,11 @@ export function EditionPage({
         setLightboxIdx(null);
       } else if (e.key === "ArrowLeft") {
         setLightboxIdx((cur) =>
-          cur === null ? null : lang === "ar" ? (cur + 1) % previews.length : (cur - 1 + previews.length) % previews.length
+          cur === null ? null : ar ? (cur + 1) % previews.length : (cur - 1 + previews.length) % previews.length
         );
       } else if (e.key === "ArrowRight") {
         setLightboxIdx((cur) =>
-          cur === null ? null : lang === "ar" ? (cur - 1 + previews.length) % previews.length : (cur + 1) % previews.length
+          cur === null ? null : ar ? (cur - 1 + previews.length) % previews.length : (cur + 1) % previews.length
         );
       }
     };
@@ -147,11 +157,19 @@ export function EditionPage({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [lightboxIdx, previews.length, lang]);
+  }, [lightboxIdx, previews.length, ar]);
 
-  if (loading) {
-    return <ColdStartLoader lang={lang} />;
-  }
+  const handleBuy = () => {
+    if (!edition) return;
+    if (isPhysicalEdition && !selectedSize) {
+      setSizeErr(ar ? "اختر المقاس أولاً قبل المتابعة للطلب." : "Please select a size first.");
+      return;
+    }
+    const qs = isPhysicalEdition ? `?size=${encodeURIComponent(selectedSize)}` : "";
+    onNavigate(`/p/${edition.slug}/buy${qs}`);
+  };
+
+  if (loading) return <ColdStartLoader lang={lang} />;
 
   if (notFound || !edition) {
     return (
@@ -159,20 +177,27 @@ export function EditionPage({
         <div className="midad-card p-10">
           <p className="font-ui text-[12px] tracking-[0.2em] text-[#D4AF37] tabular-nums">404</p>
           <h1 className="mt-3 font-display text-[30px] font-bold text-[#F2EDE3]">
-            هذا المنتج غير متاح
+            {ar ? "هذا المنتج غير متاح" : "This product is unavailable"}
           </h1>
           <p className="mt-2 text-[14px] text-[#C9C3B6]">
-            {lang === "ar"
-              ? "قد يكون الإصدار في حالة مسودة أو تم نقله."
+            {ar
+              ? "قد يكون المنتج في حالة مسودة أو تم نقله."
               : "This edition may be unpublished or unavailable."}
           </p>
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate("/products")}
+              className="midad-gold-btn min-h-[44px] cursor-pointer px-6 font-ui text-[12px] font-semibold"
+            >
+              {ar ? "تصفّح المنتجات" : "Browse Products"}
+            </button>
             <button
               type="button"
               onClick={() => onNavigate("/")}
-              className="midad-gold-btn cursor-pointer px-6 py-2.5 font-ui text-[12px] font-semibold"
+              className="min-h-[44px] cursor-pointer rounded-[999px] border border-[rgba(212,175,55,0.3)] px-6 font-ui text-[12px] text-[#F2EDE3]"
             >
-              {lang === "ar" ? "العودة إلى المتجر" : "Back to store"}
+              {ar ? "الرئيسية" : "Home"}
             </button>
           </div>
         </div>
@@ -180,78 +205,62 @@ export function EditionPage({
     );
   }
 
-  const meta = PRODUCT_TYPE_META[edition.type];
-  // The settings note is a shipping promise. It belongs on physical products only: a PDF must
-  // not sit under "3 to 5 working days".
-  const deliveryLine = !isPhysicalEdition
-    ? ""
-    : settings.deliveryTimeNote?.trim()
-      ? settings.deliveryTimeNote.trim()
-      : "التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة";
+  const meta = PRODUCT_TYPE_META[edition.type] || PRODUCT_TYPE_META.physical;
+  const waHref = buildWhatsappHref(
+    settings.whatsappNumber,
+    `مرحباً مداد، أستفسر عن المنتج: ${edition.title}${selectedSize ? ` (مقاس ${selectedSize})` : ""}`
+  );
 
   const related = allEditions
     .filter((e) => e.slug !== edition.slug && e.status === "published")
     .slice(0, 2);
 
   const trustItems = [
-    { icon: Zap, ar: "توصيل ٣-٥ أيام", en: "3-5 Day Delivery" },
-    { icon: ShieldCheck, ar: "الدفع عند الاستلام", en: "Cash on Delivery" },
-    { icon: RefreshCcw, ar: "تأكيد المقاس بالتليفون", en: "Size Confirmed by Phone" },
+    { icon: Zap, ar: isPhysicalEdition ? "توصيل ٣-٥ أيام" : "تسليم رقمي محمي", en: isPhysicalEdition ? "3-5 Day Delivery" : "Protected Digital Link" },
+    { icon: ShieldCheck, ar: isPhysicalEdition ? "الدفع عند الاستلام" : "دفع إلكتروني موثّق", en: isPhysicalEdition ? "Cash on Delivery" : "Verified Payment" },
+    { icon: RefreshCcw, ar: isPhysicalEdition ? "استبدال ١٤ يوم" : "دعم فني بعد الشراء", en: isPhysicalEdition ? "14-Day Exchange" : "Post-Sale Support" },
     { icon: Headphones, ar: "دعم بالعربي", en: "Arabic Support" },
-    { icon: FileCheck2, ar: "توصيل لكل مصر", en: "Delivery Across Egypt" },
-  ];
-
-  const faqItems = [
-    {
-      q: lang === "ar" ? "الدفع" : "Payment",
-      a:
-        lang === "ar"
-          ? "الدفع كاش للمندوب عند الاستلام. مفيش أي تحويل قبل الشحن، والشحن حسب المحافظة بيتضاف على سعر المنتج."
-          : "Cash to the courier on delivery. No transfer before shipping; shipping by governorate is added to the product price.",
-    },
-    {
-      q: lang === "ar" ? "التسليم" : "Delivery",
-      a: deliveryLine,
-    },
-    {
-      q: lang === "ar" ? "الاسترداد" : "Refunds",
-      a: settings.refundPolicy || "تُطبّق سياسة الاسترداد المعتمدة في إعدادات المتجر.",
-    },
+    { icon: FileCheck2, ar: isPhysicalEdition ? "توصيل لكل مصر" : "ملف عالي الجودة", en: isPhysicalEdition ? "All Egypt" : "High-Quality File" },
   ];
 
   return (
-    <main className="w-full bg-[#070A12] pb-20 md:pb-8">
-      <div className="mx-auto max-w-[1200px] px-5 pt-6">
+    <main className="w-full bg-[#070A12] pb-24 md:pb-8">
+      <div className="mx-auto max-w-[1200px] px-4 pt-6 sm:px-5">
         {/* Breadcrumb */}
         <nav className="mb-6 flex flex-wrap items-center gap-2 text-[12px] text-[#8A93A5]">
           <button
             type="button"
             onClick={() => onNavigate("/")}
-            className="cursor-pointer hover:text-[#D4AF37]"
+            className="min-h-[32px] cursor-pointer hover:text-[#D4AF37]"
           >
-            {lang === "ar" ? "الرئيسية" : "Home"}
+            {ar ? "الرئيسية" : "Home"}
           </button>
           <span aria-hidden="true">/</span>
-          <span>{isPhysicalEdition ? (lang === "ar" ? "ملابس" : "Clothing") : lang === "ar" ? meta.labelAr : meta.labelEn}</span>
+          <button
+            type="button"
+            onClick={() => onNavigate("/products")}
+            className="min-h-[32px] cursor-pointer hover:text-[#D4AF37]"
+          >
+            {isPhysicalEdition ? (ar ? "ملابس" : "Clothing") : ar ? meta.labelAr : meta.labelEn}
+          </button>
           <span aria-hidden="true">/</span>
-          <span className="text-[#F2EDE3] truncate max-w-[260px]">{edition.title}</span>
+          <span className="max-w-[240px] truncate text-[#F2EDE3]">{edition.title}</span>
         </nav>
 
-        {/* Two-column Hero */}
-        <section
-          ref={heroRef}
-          className="grid items-start gap-8 md:grid-cols-12 md:gap-12"
-        >
+        {/* Hero */}
+        <section ref={heroRef} className="grid items-start gap-8 md:grid-cols-12 md:gap-12">
           <div className="md:col-span-5">
             <div
               className="overflow-hidden rounded-[14px] border border-[rgba(212,175,55,0.45)] bg-[#0F1420]"
               style={{
-                boxShadow:
-                  "0 0 42px rgba(212,175,55,0.12), 0 30px 60px rgba(7,10,18,0.65)",
+                boxShadow: "0 0 42px rgba(212,175,55,0.12), 0 30px 60px rgba(7,10,18,0.65)",
               }}
             >
               <img
-                src={edition.coverImageUrl}
+                src={
+                  edition.coverImageUrl ||
+                  (isPhysicalEdition ? "/images/cat-daywear.jpg" : "/images/cat-digital.jpg")
+                }
                 alt={edition.title}
                 referrerPolicy="no-referrer"
                 className="aspect-[4/5] w-full object-cover"
@@ -260,88 +269,107 @@ export function EditionPage({
           </div>
 
           <div className="flex flex-col justify-center md:col-span-7">
-            <h1 className="font-display text-[30px] font-bold leading-[1.35] text-[#F2EDE3] md:text-[34px]">
-              {lang === "ar" ? edition.title : edition.titleEn || edition.title}
+            <span className="mb-2 inline-flex w-fit items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.35)] bg-[#0F1420] px-3 py-1 font-ui text-[11px] text-[#D4AF37]">
+              {isPhysicalEdition
+                ? ar
+                  ? "ملابس · دفع عند الاستلام"
+                  : "Clothing · Cash on delivery"
+                : `${ar ? meta.labelAr : meta.labelEn} · ${edition.format || "PDF"}`}
+            </span>
+
+            <h1 className="font-display text-[28px] font-bold leading-[1.35] text-[#F2EDE3] md:text-[34px]">
+              {ar ? edition.title : edition.titleEn || edition.title}
             </h1>
 
             {edition.subtitle && (
-              <p className="mt-3 text-[15px] leading-[1.8] text-[#C9C3B6]">
+              <p className="mt-2.5 text-[15px] leading-[1.8] text-[#C9C3B6]">
                 {edition.subtitle}
               </p>
             )}
 
             <div className="mt-5">{renderEditionPrice(edition, settings, "text-[26px]")}</div>
 
-            {/* Small gold-dot metadata chips */}
-            <div className="mt-4 flex flex-wrap items-center gap-3 text-[12px] text-[#C9C3B6]">
-              {isPhysicalEdition ? (
-                <span className="inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] px-3.5 py-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#D4AF37]" aria-hidden="true" />
-                  <span>{lang === "ar" ? "الشحن حسب المحافظة" : "shipping by governorate"}</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] px-3.5 py-1">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#D4AF37]" aria-hidden="true" />
-                  <span className="tabular-nums">{edition.pages}</span>
-                  <span>{lang === "ar" ? "صفحة / عنصر" : "items"}</span>
-                </span>
-              )}
-              <span className="inline-flex items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] px-3.5 py-1">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#D4AF37]" aria-hidden="true" />
-                <span>{edition.format}</span>
-              </span>
-            </div>
+            {/* Required size selector for clothing */}
+            {isPhysicalEdition && (
+              <div className="mt-5">
+                <p className="mb-2 font-ui text-[12px] font-semibold text-[#F2EDE3]">
+                  {ar ? "اختر المقاس (مطلوب)" : "Select size (required)"}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {availableSizes.map((sz) => {
+                    const active = selectedSize === sz;
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSize(sz);
+                          setSizeErr(null);
+                        }}
+                        className={`min-h-[44px] min-w-[56px] cursor-pointer rounded-[10px] border px-3 font-ui text-[13px] font-semibold transition-colors ${
+                          active
+                            ? "border-[#D4AF37] bg-[#D4AF37] text-[#070A12]"
+                            : "border-[rgba(212,175,55,0.28)] bg-[#0F1420] text-[#F2EDE3] hover:border-[#D4AF37]"
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    );
+                  })}
+                </div>
+                {sizeErr && (
+                  <p className="mt-2 text-[12px] text-[#E8C766]">{sizeErr}</p>
+                )}
+              </div>
+            )}
 
-            <p className="mt-5 text-[14px] leading-[1.8] text-[#C9C3B6]">
+            {/* One clean selling description */}
+            <p className="mt-5 text-[14px] leading-[1.85] text-[#C9C3B6]">
               {edition.description}
             </p>
 
-            {isPhysicalEdition && (
-              <p className="mt-3 text-[12px] leading-[1.8] text-[#8A93A5]">
-                <button
-                  type="button"
-                  onClick={() => onNavigate("/returns")}
-                  className="cursor-pointer text-[#D4AF37] underline decoration-[rgba(212,175,55,0.4)] underline-offset-4"
-                >
-                  {lang === "ar" ? "الاستبدال والاسترجاع خلال ١٤ يوم من الاستلام" : "Returns and exchanges within 14 days"}
-                </button>
-                <br />
-              </p>
-            )}
-            {isPhysicalEdition && (
-              <p className="mt-1 text-[12px] leading-[1.8] text-[#8A93A5]">
-                {lang === "ar"
-                  ? `الشحن يُضاف عند إتمام الطلب حسب المحافظة ويُدفع للمندوب عند الاستلام: ${shippingSummaryAr()}`
-                  : "Shipping is added at checkout by governorate and paid to the courier on delivery."}
-              </p>
-            )}
-
+            {/* Primary CTAs */}
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => onNavigate(`/p/${edition.slug}/buy`)}
-                className="midad-gold-btn cursor-pointer px-8 py-3 font-ui text-[13px] font-semibold whitespace-nowrap"
+                onClick={handleBuy}
+                className="midad-gold-btn min-h-[48px] cursor-pointer px-8 font-ui text-[13px] font-semibold whitespace-nowrap"
               >
-                اشترِ الآن
+                {ar ? "اشترِ الآن" : "Buy Now"}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  previewSectionRef.current?.scrollIntoView({ behavior: "smooth" });
-                }}
-                className="cursor-pointer rounded-[999px] border border-[rgba(212,175,55,0.4)] bg-transparent px-6 py-3 font-ui text-[12px] text-[#F2EDE3] transition-colors hover:border-[#D4AF37] whitespace-nowrap"
-              >
-                اقرأ عيّنة
-              </button>
+
+              {previews.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    previewSectionRef.current?.scrollIntoView({ behavior: "smooth" })
+                  }
+                  className="min-h-[48px] cursor-pointer rounded-[999px] border border-[rgba(212,175,55,0.4)] bg-transparent px-6 font-ui text-[12px] text-[#F2EDE3] transition-colors hover:border-[#D4AF37] whitespace-nowrap"
+                >
+                  {ar ? "اقرأ عيّنة" : "Preview Sample"}
+                </button>
+              )}
+
+              {waHref && (
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.3)] bg-[#0F1420] px-5 font-ui text-[12px] text-[#D4AF37] hover:border-[#D4AF37]"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  <span>{ar ? "اسأل على واتساب" : "Ask on WhatsApp"}</span>
+                </a>
+              )}
             </div>
           </div>
         </section>
 
-        {/* Preview Strip: 3 real preview pages */}
+        {/* Preview strip (only rendered when real previews exist) */}
         {previews.length > 0 && (
           <section ref={previewSectionRef} className="mt-14">
             <h2 className="midad-section-heading mb-5 text-[20px] md:text-[22px]">
-              {lang === "ar" ? "معاينة من الداخل" : "Preview Inside"}
+              {ar ? "معاينة من الداخل" : "Preview Inside"}
             </h2>
             <div className="no-scrollbar flex gap-4 overflow-x-auto pb-3 snap-x snap-mandatory">
               {previews.slice(0, 3).map((src, idx) => (
@@ -354,64 +382,96 @@ export function EditionPage({
                 >
                   <img
                     src={src}
-                    alt={`${edition.title} — ${lang === "ar" ? "معاينة" : "Preview"} ${idx + 1}`}
+                    alt={`${edition.title} — ${ar ? "معاينة" : "Preview"} ${idx + 1}`}
                     referrerPolicy="no-referrer"
                     className="aspect-[3/4] w-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
-                  <span
-                    className="absolute top-2.5 rounded-[999px] border border-[rgba(212,175,55,0.45)] bg-[#070A12]/85 px-2.5 py-0.5 font-ui text-[10px] text-[#D4AF37]"
-                    style={{ insetInlineStart: "10px" }}
-                  >
-                    معاينة
-                  </span>
                 </button>
               ))}
             </div>
           </section>
         )}
 
-        {/* What is inside */}
-        <section className="mt-14 grid gap-6 md:grid-cols-12">
+        {/* Specs / Contents table + Single Delivery & Returns block */}
+        <section className="mt-12 grid gap-6 md:grid-cols-12">
           <div className="midad-card p-6 md:col-span-7">
             <h2 className="midad-section-heading mb-4 text-[20px]">
-              {lang === "ar" ? "ماذا ستحصل عليه" : "What's Inside"}
+              {isPhysicalEdition
+                ? ar
+                  ? "المواصفات والمقاسات"
+                  : "Specifications"
+                : ar
+                  ? "محتويات الإصدار"
+                  : "What's Inside"}
             </h2>
-            <ul className="space-y-3">
-              {(edition.features ?? []).map((feat, i) => (
-                <li key={i} className="flex items-start gap-3 text-[14px] text-[#C9C3B6]">
-                  <Check className="mt-1 h-4 w-4 shrink-0 text-[#D4AF37]" />
-                  <span>{feat}</span>
-                </li>
-              ))}
-            </ul>
+
+            {isPhysicalEdition ? (
+              <dl className="divide-y divide-[rgba(255,255,255,0.06)] text-[13px]">
+                <div className="flex justify-between gap-4 py-2.5">
+                  <dt className="text-[#8A93A5]">{ar ? "النوع" : "Type"}</dt>
+                  <dd className="text-[#F2EDE3]">{ar ? "ملابس" : "Clothing"}</dd>
+                </div>
+                <div className="flex justify-between gap-4 py-2.5">
+                  <dt className="text-[#8A93A5]">{ar ? "المقاسات المتاحة" : "Available sizes"}</dt>
+                  <dd className="text-[#F2EDE3]">{availableSizes.join(" · ")}</dd>
+                </div>
+                {edition.fabric && (
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-[#8A93A5]">{ar ? "الخامة" : "Fabric"}</dt>
+                    <dd className="text-[#F2EDE3]">{edition.fabric}</dd>
+                  </div>
+                )}
+                {edition.care && (
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-[#8A93A5]">{ar ? "العناية" : "Care"}</dt>
+                    <dd className="text-[#F2EDE3]">{edition.care}</dd>
+                  </div>
+                )}
+                <div className="flex justify-between gap-4 py-2.5">
+                  <dt className="text-[#8A93A5]">{ar ? "تأكيد الطلب" : "Confirmation"}</dt>
+                  <dd className="text-[#F2EDE3]">
+                    {ar ? "اتصال هاتفي قبل الشحن لتأكيد المقاس" : "Phone call before dispatch"}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <ul className="space-y-3">
+                {(edition.features && edition.features.length > 0
+                  ? edition.features
+                  : [`${edition.pages || 1} ${ar ? "صفحة / عنصر" : "pages / items"}`]
+                ).map((feat, i) => (
+                  <li key={i} className="flex items-start gap-3 text-[14px] text-[#C9C3B6]">
+                    <Check className="mt-1 h-4 w-4 shrink-0 text-[#D4AF37]" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          {/* Delivery block */}
           <div className="midad-panel-2 flex flex-col justify-between p-6 md:col-span-5">
             <div>
               <h2 className="midad-section-heading mb-4 text-[20px]">
-                {lang === "ar" ? "التسليم" : "Delivery"}
+                {ar ? "التسليم والاسترجاع" : "Delivery & Returns"}
               </h2>
-              <p className="text-[14px] leading-[1.8] text-[#F2EDE3]">
+              <p className="text-[14px] leading-[1.85] text-[#F2EDE3]">
                 {isPhysicalEdition
-                  ? lang === "ar"
-                    ? "التوصيل من ٣ إلى ٥ أيام عمل من الطلب، حسب المحافظة. بتدفع للمندوب عند الاستلام، والشحن حسب المحافظة. بنتأكد من المقاس والعنوان بالتليفون قبل الشحن."
-                    : "Delivery in 3 to 5 working days from the order, depending on governorate. You pay the courier on delivery. We confirm size and address by phone before shipping."
-                  : edition.deliveryKind === "course"
-                  ? lang === "ar"
-                    ? "تُفتح دروس الكورس باستخدام كود الطلب الخاص بك."
-                    : "Course lessons unlock using your order code."
-                  : edition.deliveryKind === "bundle"
-                    ? lang === "ar"
-                      ? "رابط تحميل مباشر لحزمة ZIP كاملة تتضمن ملفات المنتج والترخيص."
-                      : "Signed ZIP download link containing all bundle files and license."
-                    : lang === "ar"
-                      ? "رابط تحميل محمي لملف الإصدار الرسمي بعد اعتماد الدفع."
-                      : "Protected signed download link for the official edition file."}
+                  ? ar
+                    ? `التوصيل من ٣ إلى ٥ أيام عمل حسب المحافظة. الدفع كاش للمندوب عند الاستلام، والشحن: ${shippingSummaryAr()}.`
+                    : "Delivery in 3 to 5 working days. Cash on delivery paid to the courier."
+                  : ar
+                    ? "لا يوجد شحن. بمجرد اعتماد التحويل، يظهر رابط تحميل محمي مباشر داخل صفحة تتبّع طلبك."
+                    : "Instant protected download link once payment is confirmed."}
               </p>
-              {deliveryLine ? (
-                <p className="mt-3 text-[13px] text-[#D4AF37]">{deliveryLine}</p>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => onNavigate("/returns")}
+                className="mt-4 min-h-[40px] cursor-pointer text-[12px] text-[#D4AF37] underline underline-offset-4"
+              >
+                {ar
+                  ? "سياسة الاستبدال والاسترجاع (١٤ يوم)"
+                  : "Returns & Refunds Policy (14 days)"}
+              </button>
             </div>
           </div>
         </section>
@@ -427,37 +487,18 @@ export function EditionPage({
                   className="flex items-center justify-center gap-2.5 text-[13px] text-[#F2EDE3]"
                 >
                   <Icon className="h-[18px] w-[18px] shrink-0 text-[#D4AF37]" />
-                  <span className="whitespace-nowrap">
-                    {lang === "ar" ? item.ar : item.en}
-                  </span>
+                  <span className="whitespace-nowrap">{ar ? item.ar : item.en}</span>
                 </div>
               );
             })}
           </div>
         </section>
 
-        {/* Three FAQ rows from settings */}
-        <section className="mt-12">
-          <h2 className="midad-section-heading mb-5 text-[20px]">
-            {lang === "ar" ? "أسئلة شائعة" : "FAQ"}
-          </h2>
-          <div className="midad-card divide-y divide-[rgba(255,255,255,0.06)] overflow-hidden">
-            {faqItems.map((f) => (
-              <div key={f.q} className="p-5">
-                <h3 className="font-display text-[17px] font-bold text-[#F2EDE3]">
-                  {f.q}
-                </h3>
-                <p className="mt-1.5 text-[13px] leading-[1.8] text-[#C9C3B6]">{f.a}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Related row: two other published editions */}
+        {/* Related */}
         {related.length > 0 && (
           <section className="mt-12">
             <h2 className="midad-section-heading mb-5 text-[20px]">
-              {lang === "ar" ? "إصدارات قد تعجبك" : "Related Editions"}
+              {ar ? "منتجات قد تعجبك" : "Related Products"}
             </h2>
             <div className="grid gap-4 sm:grid-cols-2">
               {related.map((ed) => (
@@ -468,14 +509,14 @@ export function EditionPage({
                   className="midad-card flex cursor-pointer items-center gap-4 p-4 text-start transition-colors hover:border-[#D4AF37]"
                 >
                   <img
-                    src={ed.coverImageUrl}
+                    src={ed.coverImageUrl || "/images/cat-daywear.jpg"}
                     alt={ed.title}
                     referrerPolicy="no-referrer"
                     className="h-24 w-[76px] shrink-0 rounded-[8px] object-cover"
                   />
                   <div>
                     <h3 className="font-display text-[17px] font-bold text-[#F2EDE3]">
-                      {lang === "ar" ? ed.title : ed.titleEn || ed.title}
+                      {ar ? ed.title : ed.titleEn || ed.title}
                     </h3>
                     <div className="mt-1">
                       {renderEditionPrice(ed, settings, "text-[15px]")}
@@ -516,78 +557,59 @@ export function EditionPage({
         >
           <button
             type="button"
-            aria-label={lang === "ar" ? "إغلاق" : "Close"}
+            aria-label={ar ? "إغلاق" : "Close"}
             onClick={() => setLightboxIdx(null)}
-            className="absolute top-5 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-[rgba(212,175,55,0.4)] bg-[#0F1420] text-[#F2EDE3]"
+            className="absolute top-5 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[rgba(212,175,55,0.4)] bg-[#0F1420] text-[#F2EDE3]"
             style={{ insetInlineEnd: "20px" }}
           >
             <X className="h-5 w-5" />
           </button>
 
-          <button
-            type="button"
-            aria-label={lang === "ar" ? "السابق" : "Previous"}
-            onClick={() =>
-              setLightboxIdx((lightboxIdx - 1 + previews.length) % previews.length)
-            }
-            className="absolute top-1/2 -translate-y-1/2 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[rgba(212,175,55,0.35)] bg-[#0F1420] text-[#D4AF37]"
-            style={{ insetInlineStart: "16px" }}
-          >
-            {lang === "ar" ? (
-              <ChevronRight className="h-5 w-5" />
-            ) : (
-              <ChevronLeft className="h-5 w-5" />
-            )}
-          </button>
+          <img
+            src={previews[lightboxIdx]}
+            alt={`Preview ${lightboxIdx + 1}`}
+            className="max-h-[84vh] w-auto rounded-[12px] border border-[#D4AF37] object-contain"
+          />
 
-          <div className="relative max-h-[86vh] max-w-[92vw]">
-            <img
-              src={previews[lightboxIdx]}
-              alt={`Preview ${lightboxIdx + 1}`}
-              className="max-h-[84vh] w-auto rounded-[12px] border border-[#D4AF37] object-contain"
-              style={{ boxShadow: "0 30px 60px rgba(7,10,18,0.8)" }}
-            />
-            <span
-              className="absolute top-3 rounded-[999px] border border-[rgba(212,175,55,0.55)] bg-[#070A12]/90 px-3 py-1 font-ui text-[11px] text-[#D4AF37]"
-              style={{ insetInlineStart: "12px" }}
+          <div className="absolute bottom-5 inset-x-0 flex items-center justify-center gap-6">
+            <button
+              type="button"
+              aria-label={ar ? "السابق" : "Previous"}
+              onClick={() =>
+                setLightboxIdx((lightboxIdx - 1 + previews.length) % previews.length)
+              }
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[rgba(212,175,55,0.35)] bg-[#0F1420] text-[#D4AF37]"
             >
-              معاينة
+              {ar ? <ChevronRight className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+            </button>
+            <span className="tabular-nums font-ui text-[13px] text-[#F2EDE3]">
+              {lightboxIdx + 1} / {previews.length}
             </span>
-          </div>
-
-          <button
-            type="button"
-            aria-label={lang === "ar" ? "التالي" : "Next"}
-            onClick={() => setLightboxIdx((lightboxIdx + 1) % previews.length)}
-            className="absolute top-1/2 -translate-y-1/2 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[rgba(212,175,55,0.35)] bg-[#0F1420] text-[#D4AF37]"
-            style={{ insetInlineEnd: "16px" }}
-          >
-            {lang === "ar" ? (
-              <ChevronLeft className="h-5 w-5" />
-            ) : (
-              <ChevronRight className="h-5 w-5" />
-            )}
-          </button>
-
-          <div className="absolute bottom-5 inset-x-0 text-center tabular-nums font-ui text-[13px] text-[#F2EDE3]">
-            {lightboxIdx + 1} / {previews.length}
+            <button
+              type="button"
+              aria-label={ar ? "التالي" : "Next"}
+              onClick={() => setLightboxIdx((lightboxIdx + 1) % previews.length)}
+              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-[rgba(212,175,55,0.35)] bg-[#0F1420] text-[#D4AF37]"
+            >
+              {ar ? <ChevronLeft className="h-5 w-5" /> : <ChevronRight className="h-5 w-5" />}
+            </button>
           </div>
         </div>
       )}
 
-      {/* Mobile-only sticky buy bar (64px) after hero scrolls away */}
+      {/* Mobile sticky buy bar */}
       {showStickyBar && (
         <div
           data-testid="sticky-buy-bar"
-          className="fixed bottom-0 inset-x-0 z-40 flex h-[64px] items-center justify-between border-t border-[rgba(212,175,55,0.3)] bg-[#0F1420]/95 px-5 md:hidden"
+          className="fixed bottom-0 inset-x-0 z-40 flex h-[70px] items-center justify-between border-t border-[rgba(212,175,55,0.3)] bg-[#0F1420]/95 px-4 md:hidden"
         >
           <div>{renderEditionPrice(edition, settings, "text-[18px]")}</div>
           <button
             type="button"
-            onClick={() => onNavigate(`/p/${edition.slug}/buy`)}
-            className="midad-gold-btn cursor-pointer px-6 py-2.5 font-ui text-[12px] font-semibold whitespace-nowrap"
+            onClick={handleBuy}
+            className="midad-gold-btn min-h-[46px] cursor-pointer px-6 font-ui text-[13px] font-semibold whitespace-nowrap"
           >
-            اشترِ الآن
+            {ar ? "اشترِ الآن" : "Buy Now"}
           </button>
         </div>
       )}

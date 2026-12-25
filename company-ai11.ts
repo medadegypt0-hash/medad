@@ -24,7 +24,8 @@ export type TaskStatus =
   | "blocked"
   | "awaiting_owner"
   | "approved"
-  | "rejected";
+  | "rejected"
+  | "failed";
 export interface CompanyAgent {
   id: string;
   titleAr: string;
@@ -75,7 +76,7 @@ export interface Listing {
   description: string;
   bullets: string[];
   images: string[];
-  imageKind: "designed_cover" | "supplier_photo" | "brief_only";
+  imageKind: "designed_cover" | "supplier_photo" | "supplier_catalogue" | "brief_only";
   priceEGPMinor: number;
   creativeSource: "amun" | "gemini" | "template";
   adCopy: string[];
@@ -1378,11 +1379,18 @@ function companyIntervalMinutes(): number {
   if (!Number.isFinite(raw)) return 180;
   return Math.min(Math.max(Math.round(raw), 10), 1440);
 }
+function hasFirestoreConfig(): boolean {
+  return (
+    Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()) &&
+    getCredentialsStatus() !== "missing"
+  );
+}
 function companyAutoRun(): boolean {
   return String(process.env.COMPANY_AUTO ?? "on").toLowerCase() !== "off";
 }
 let passInFlight = false;
 async function safePass(trigger: "manual" | "tick"): Promise<CompanyRun | null> {
+  if (trigger === "tick" && !hasFirestoreConfig()) return null;
   if (passInFlight) return null;
   passInFlight = true;
   try {
@@ -1395,6 +1403,7 @@ async function safePass(trigger: "manual" | "tick"): Promise<CompanyRun | null> 
   }
 }
 export async function isCompanyDue(): Promise<boolean> {
+  if (!hasFirestoreConfig()) return false;
   // A failed state read must not read as "never run": that would start a pass blind.
   let state: Record<string, unknown> | null = null;
   try {
@@ -1414,6 +1423,12 @@ export async function isCompanyDue(): Promise<boolean> {
 }
 function startCompanyScheduler(): void {
   if (!companyAutoRun()) return;
+  if (!hasFirestoreConfig()) {
+    console.log(
+      "[company] scheduler paused: FIRESTORE_DATABASE_ID or Firestore credentials not configured"
+    );
+    return;
+  }
   setTimeout(() => {
     void (async () => {
       if (await isCompanyDue()) await safePass("tick");
@@ -1862,6 +1877,18 @@ export async function runSelfTest(probe = false): Promise<{ ok: boolean; passed:
 }
 export function mountCompany(app: Express): void {
   app.get("/api/company/health", async (_req: Request, res: Response) => {
+    if (!hasFirestoreConfig()) {
+      res.status(503).json({
+        ok: false,
+        company: "MIDAD AI COMPANY",
+        autoRun: companyAutoRun(),
+        intervalMinutes: companyIntervalMinutes(),
+        credentials: getCredentialsStatus(),
+        databaseIdConfigured: Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()),
+        error: "Firestore not configured (missing FIRESTORE_DATABASE_ID or credentials)",
+      });
+      return;
+    }
     try {
       // Strict reads: an unreadable Firestore must not be reported as "ok, zero of everything".
       // The handler's catch turns a read failure into an error response instead.
@@ -1902,7 +1929,9 @@ export function mountCompany(app: Express): void {
         },
         state: state ?? null,
       });
-      if (companyAutoRun() && (await isCompanyDue())) void safePass("tick");
+      if (hasFirestoreConfig() && companyAutoRun() && (await isCompanyDue())) {
+        void safePass("tick");
+      }
     } catch (err) {
       sendError(res, err);
     }

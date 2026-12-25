@@ -78,6 +78,7 @@ export function TodayView({
   });
   const [mgrBusy, setMgrBusy] = useState(false);
   const [mgrMsg, setMgrMsg] = useState<string | null>(null);
+  const [spendInput, setSpendInput] = useState("");
 
   const loadManager = useCallback(async () => {
     if (!token) return;
@@ -88,12 +89,17 @@ export function TodayView({
       if (resp.ok) {
         const data = await resp.json();
         setMgrState(data.state || null);
+        if (typeof data.state?.spendLimitMinor === "number") {
+          setSpendInput(String(Math.round(data.state.spendLimitMinor / 100)));
+        }
         setActions(data.actions || []);
         setApprovals(data.pendingApprovals || []);
         if (data.realSales) setRealSales(data.realSales);
+      } else {
+        setMgrMsg(`تعذر تحميل حالة مدير المبيعات (HTTP ${resp.status}).`);
       }
     } catch {
-      // Keep UI usable even if manager endpoint is transiently unavailable
+      setMgrMsg("تعذر الاتصال بواجهة مدير المبيعات حالياً.");
     }
   }, [token]);
 
@@ -114,12 +120,16 @@ export function TodayView({
         },
         body: JSON.stringify({ active, reason: active ? "إيقاف يدوي من المالك" : undefined }),
       });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.state) {
         setMgrState(data.state);
         setMgrMsg(active ? "تم تفعيل «إيقاف الكل» على السيرفر." : "تم رفع الإيقاف.");
         await loadManager();
+      } else {
+        setMgrMsg(data.error || `تعذر تحديث حالة الإيقاف (HTTP ${resp.status}).`);
       }
+    } catch {
+      setMgrMsg("تعذر الاتصال بالخادم لتحديث حالة الإيقاف.");
     } finally {
       setMgrBusy(false);
     }
@@ -138,11 +148,47 @@ export function TodayView({
         },
         body: JSON.stringify({ mode }),
       });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.state) {
         setMgrState(data.state);
         setMgrMsg(`تم ضبط وضع مدير المبيعات على: ${mode}`);
+      } else {
+        setMgrMsg(data.error || `تعذر تغيير الوضع (HTTP ${resp.status}).`);
       }
+    } catch {
+      setMgrMsg("تعذر الاتصال بالخادم لتغيير الوضع.");
+    } finally {
+      setMgrBusy(false);
+    }
+  };
+
+  const saveSpendLimit = async () => {
+    if (!token) return;
+    const egp = Number(spendInput);
+    if (!Number.isFinite(egp) || egp < 0) {
+      setMgrMsg("أدخل مبلغاً صحيحاً بالجنيه.");
+      return;
+    }
+    setMgrBusy(true);
+    setMgrMsg(null);
+    try {
+      const resp = await fetch("/api/manager/spend-limit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ spendLimitMinor: Math.round(egp * 100) }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.state) {
+        setMgrState(data.state);
+        setMgrMsg(`تم حفظ حد الإنفاق: ${egp} ج.م`);
+      } else {
+        setMgrMsg(data.error || `تعذر حفظ حد الإنفاق (HTTP ${resp.status}).`);
+      }
+    } catch {
+      setMgrMsg("تعذر الاتصال بالخادم لحفظ حد الإنفاق.");
     } finally {
       setMgrBusy(false);
     }
@@ -270,9 +316,24 @@ export function TodayView({
             <p className="mt-1 tabular-nums font-display text-[22px] font-bold text-[#F2EDE3]">
               {formatDisplayPrice(mgrState?.spendLimitMinor ?? 0, "EGP", lang)}
             </p>
-            <p className="text-[11px] text-[#8A93A5]">
-              {lang === "ar" ? "أي صرف أعلى يتطلب موافقتك" : "Above limit asks owner"}
-            </p>
+            <div className="mt-2 flex items-center gap-1.5">
+              <input
+                type="number"
+                min={0}
+                value={spendInput}
+                onChange={(e) => setSpendInput(e.target.value)}
+                placeholder="ج.م"
+                className="min-h-[34px] w-24 rounded-[8px] border border-[rgba(212,175,55,0.22)] bg-[#070A12] px-2 text-[12px] text-[#F2EDE3] tabular-nums"
+              />
+              <button
+                type="button"
+                disabled={mgrBusy}
+                onClick={() => void saveSpendLimit()}
+                className="min-h-[34px] cursor-pointer rounded-[8px] border border-[rgba(212,175,55,0.35)] bg-[#131A28] px-2.5 font-ui text-[11px] text-[#D4AF37]"
+              >
+                {lang === "ar" ? "حفظ" : "Save"}
+              </button>
+            </div>
           </div>
           <div className="rounded-[10px] border border-[rgba(255,255,255,0.06)] bg-[#0F1420] p-4">
             <p className="font-ui text-[11px] text-[#8A93A5]">
@@ -357,18 +418,30 @@ export function TodayView({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate(summary?.dailyActionHref || "/app/make/new")}
-            className="midad-gold-btn inline-flex cursor-pointer items-center gap-2 px-6 py-3 font-ui text-[12px] font-semibold whitespace-nowrap"
-          >
-            <span>{lang === "ar" ? "تنفيذ القرار" : "Take Action"}</span>
-            {lang === "ar" ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
-          </button>
+          {summary?.dailyActionHref && !summary.dailyActionHref.startsWith("/app/make/new") ? (
+            <button
+              type="button"
+              onClick={() => onNavigate(summary.dailyActionHref)}
+              className="midad-gold-btn inline-flex min-h-[44px] cursor-pointer items-center gap-2 px-6 font-ui text-[12px] font-semibold whitespace-nowrap"
+            >
+              <span>{lang === "ar" ? "تنفيذ القرار" : "Take Action"}</span>
+              {lang === "ar" ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+            </button>
+          ) : (
+            <a
+              href="https://amun-1.onrender.com/app/studio-v2"
+              target="_blank"
+              rel="noreferrer"
+              className="midad-gold-btn inline-flex min-h-[44px] items-center gap-2 px-6 font-ui text-[12px] font-semibold whitespace-nowrap"
+            >
+              <span>{lang === "ar" ? "فتح مصنع أمون" : "Open Amun Studio"}</span>
+              {lang === "ar" ? <ArrowLeft className="h-4 w-4" /> : <ArrowRight className="h-4 w-4" />}
+            </a>
+          )}
           <button
             type="button"
             onClick={onOpenAssistant}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.24)] bg-[#0F1420] px-5 py-2.5 font-ui text-[12px] text-[#C9C3B6] hover:border-[#D4AF37] hover:text-[#F2EDE3] whitespace-nowrap"
+            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.24)] bg-[#0F1420] px-5 font-ui text-[12px] text-[#C9C3B6] hover:border-[#D4AF37] hover:text-[#F2EDE3] whitespace-nowrap"
           >
             <Sparkles className="h-4 w-4 text-[#D4AF37]" />
             <span>{lang === "ar" ? "المساعد" : "Copilot"}</span>
@@ -422,13 +495,13 @@ export function TodayView({
         {(summary?.recentProducts ?? []).length === 0 ? (
           <div className="midad-card p-6 text-[13px] text-[#C9C3B6]">
             {lang === "ar"
-              ? "لا توجد مسودات بعد. اضغط «تنفيذ القرار» لبدء أول منتج رقمي."
-              : "No products yet. Click Take Action to create your first digital product."}
+              ? "لا توجد مسودات بعد. افتح مصنع أمون لإنشاء أول منتج."
+              : "No products yet. Open Amun Studio to create your first product."}
           </div>
         ) : (
           <div className="divide-y divide-[rgba(255,255,255,0.06)] midad-card overflow-hidden">
             {summary!.recentProducts.map((p) => {
-              const typeMeta = PRODUCT_TYPE_META[p.type];
+              const typeMeta = PRODUCT_TYPE_META[p.physical ? "physical" : p.type] || PRODUCT_TYPE_META.physical;
               const statusMeta = STATUS_LABELS[p.status];
               return (
                 <div

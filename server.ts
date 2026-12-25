@@ -7,10 +7,13 @@ import { createServer as createViteServer } from "vite";
 import { assertMoney, parsePriceToMinor } from "./src/shared/money.ts";
 import { generateProductRequestSchema } from "./src/shared/schemas.ts";
 import {
+  CLOTHING_SIZES,
   DEFAULT_PUBLIC_SETTINGS,
   ORDER_STATUS_LABELS,
   PRODUCT_TYPE_META,
   computeDiscountAmountMinor,
+  isPhysicalItem,
+  isTestOrder,
   isValidImageUrl,
   isValidOrderCode,
   isValidSlug,
@@ -27,7 +30,7 @@ import {
 import {
   buildEditionArtifact,
   createSignedDownloadToken,
-  resolveSafeDeliveryFile,
+  enforceSigningSecretOrExit,
   verifySignedDownloadToken,
 } from "./server/artifacts.ts";
 import {
@@ -53,11 +56,18 @@ import {
   setDoc,
 } from "./server/firestore.ts";
 import { generateProductDraft } from "./server/gemini.ts";
-import { mountEngine } from "./server/engine.ts";
+import { mountEngine } from "./server/engine/index.ts";
 import { cloudinarySignedUrl } from "./server/cloudinary.ts";
 import { EditionFileError, readEditionFile } from "./server/editionFiles.ts";
 import { mountCompany } from "./company.ts";
 import { mountOwnerStudio, recordStudioEvent } from "./server/ownerStudio.ts";
+import {
+  defaultSalesManagerState,
+  type AiActionLog,
+  type SalesManagerMode,
+  type SalesManagerState,
+} from "./server/salesManager.ts";
+import { seedFlagshipBudgetPlanner, FLAGSHIP_SLUG } from "./server/flagshipBudgetPlanner.ts";
 
 // R1: Exit immediately with the exact message if FIRESTORE_DATABASE_ID is missing or empty.
 // Only explicit non-production --dev-preview boots the UI shell without a DB id; it NEVER
@@ -67,6 +77,10 @@ const IS_DEV_PREVIEW =
 const FIRESTORE_DATABASE_ID = IS_DEV_PREVIEW
   ? (process.env.FIRESTORE_DATABASE_ID ?? "").trim()
   : enforceDatabaseIdOrExit();
+
+if (process.env.NODE_ENV === "production") {
+  enforceSigningSecretOrExit(true);
+}
 
 const app = express();
 app.set("trust proxy", 1);
@@ -204,11 +218,17 @@ app.get("/api/config/public", async (_req: Request, res: Response) => {
 // response about 7 MB, which burned the Firestore quota in a day. The grid now points at
 // /api/editions/:slug/cover, which is cached at the edge, and the full images come from
 // /api/editions/:slug for the one product a buyer actually opens.
-function lightEdition(e: Edition): Edition {
+function lightEdition(e: Edition): Edition & { previewCount?: number } {
+  const physical = isPhysicalItem(e);
   return {
     ...e,
+    type: physical ? "physical" : e.type,
+    physical,
+    deliveryKind: physical ? "shipping" : e.deliveryKind,
+    format: physical ? (e.format || "توصيل لباب البيت") : e.format,
     coverImageUrl: isValidSlug(e.slug) ? `/api/editions/${e.slug}/cover` : "",
     previewImages: [],
+    previewCount: Array.isArray(e.previewImages) ? e.previewImages.length : 0,
   };
 }
 
@@ -219,7 +239,16 @@ app.get("/api/editions", async (_req: Request, res: Response) => {
   }
   try {
     const all = await listCollection<Edition>("editions", 100);
-    const published = all.filter((e) => e.status === "published" && isValidSlug(e.slug));
+    const published = all
+      .filter((e) => e.status === "published" && isValidSlug(e.slug))
+      .sort((a, b) => {
+        const aFlag = a.flagship || a.slug === FLAGSHIP_SLUG ? 1 : 0;
+        const bFlag = b.flagship || b.slug === FLAGSHIP_SLUG ? 1 : 0;
+        if (aFlag !== bFlag) return bFlag - aFlag;
+        return String(b.updatedAt || b.createdAt || "").localeCompare(
+          String(a.updatedAt || a.createdAt || "")
+        );
+      });
     res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
     res.json({ editions: published.map(lightEdition), credentials: "service-account" });
   } catch (err) {
@@ -372,39 +401,8 @@ async function handleSignedDownload(req: Request, res: Response): Promise<void> 
       }
     }
 
-    const pdfPath = resolveSafeDeliveryFile(verified.slug, `${verified.slug}.pdf`);
-    const zipPath = resolveSafeDeliveryFile(verified.slug, `${verified.slug}.zip`);
-    const coursePath = resolveSafeDeliveryFile(verified.slug, "course.json");
-
-    let targetFile = "";
-    let downloadName = "";
-    if (fs.existsSync(pdfPath)) {
-      targetFile = pdfPath;
-      downloadName = `${verified.slug}.pdf`;
-    } else if (fs.existsSync(zipPath)) {
-      targetFile = zipPath;
-      downloadName = `${verified.slug}.zip`;
-    } else if (fs.existsSync(coursePath)) {
-      targetFile = coursePath;
-      downloadName = `${verified.slug}-course.json`;
-    }
-
-    if (!targetFile) {
-      logRouteFail("/api/download", 404, "artifact_missing");
-      res.status(404).json({ error: "ملف الإصدار غير متاح حالياً." });
-      return;
-    }
-
-    // Second download is allowed and counted
-    const nextCount = Number(order.downloadCount ?? 0) + 1;
-    await patchDoc("orders", order.code, {
-      downloadCount: nextCount,
-      lastDownloadedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-
-    res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
-    res.sendFile(targetFile);
+    logRouteFail("/api/download", 404, "artifact_missing");
+    res.status(404).json({ error: "ملف الإصدار غير متاح حالياً. تواصل معنا عبر صفحة الدعم وسنرسله لك." });
   } catch (err) {
     handleServerError(res, err);
   }
@@ -474,6 +472,7 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
   const customerName = String(body.customerName || "").trim().slice(0, 120);
   const customerContact = String(body.customerContact || "").trim().slice(0, 160);
   const governorate = String(body.governorate || "").trim();
+  const size = String(body.size || "").trim().toUpperCase();
   const paymentMethod = String(body.paymentMethod || "").trim();
   const receiptUrl = typeof body.receiptUrl === "string" ? body.receiptUrl : "";
   const customerEmail = String(body.customerEmail || "").trim().slice(0, 200);
@@ -510,10 +509,14 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
       res.status(404).json({ ok: false, reason: "هذا المنتج غير متاح." });
       return;
     }
-    // Shipping only exists for physical products. A digital file has no governorate and no fee.
-    const isPhysical = (edition as { physical?: boolean }).physical === true;
+    // Shipping & size only apply to physical products. A digital file has no governorate, size or fee.
+    const isPhysical = isPhysicalItem(edition);
     if (isPhysical && !governorate) {
       res.status(400).json({ ok: false, reason: "اختر المحافظة لحساب الشحن." });
+      return;
+    }
+    if (isPhysical && !(CLOTHING_SIZES as readonly string[]).includes(size)) {
+      res.status(400).json({ ok: false, reason: "اختر المقاس المطلوب (S إلى 3XL)." });
       return;
     }
     if (!isPhysical && paymentMethod === "cod") {
@@ -537,21 +540,32 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
       return;
     }
     const now = new Date().toISOString();
+    const orderItem: Record<string, unknown> = {
+      productId: editionSlug,
+      title: edition.title,
+      priceMinor: edition.priceEGPMinor,
+      qty: 1,
+    };
+    if (isPhysical && size) orderItem.size = size;
     const payload: Record<string, unknown> = {
       code,
       editionSlug,
-      items: [{ productId: editionSlug, title: edition.title, priceMinor: edition.priceEGPMinor, qty: 1 }],
+      items: [orderItem],
+      subtotalEGPMinor: edition.priceEGPMinor,
       totalEGPMinor,
       shippingEGPMinor,
       governorate,
+      deliveryKind: isPhysical ? "shipping" : edition.deliveryKind || "file",
       currency: "EGP",
       paymentMethod,
       customerName,
       customerContact,
       status: "pending_review",
+      timeline: [{ status: "pending_review", at: now, note: "تم تسجيل الطلب." }],
       createdAt: now,
       updatedAt: now,
     };
+    if (isPhysical && size) payload.size = size;
     if (customerEmail) payload.customerEmail = customerEmail;
     if (customerPhone) payload.customerPhone = customerPhone;
     if (receiptUrl) payload.receiptUrl = receiptUrl;
@@ -571,13 +585,13 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
       });
     }
     await setDoc("orders", code, payload);
-    void recordStudioEvent("order", `أوردر جديد ${code} — ${customerName}`, {
+    void recordStudioEvent("order", `أوردر جديد ${code} — ${customerName}${isPhysical && size ? ` (${size})` : ""}`, {
       kind: "order",
       orderCode: code,
       valueMinor: totalEGPMinor,
     });
     logRouteFail("/api/orders", 200, `created ${code} ${totalEGPMinor}`);
-    res.json({ ok: true, code, totalEGPMinor, shippingEGPMinor, discountAmountEGPMinor });
+    res.json({ ok: true, code, totalEGPMinor, shippingEGPMinor, discountAmountEGPMinor, size: isPhysical ? size : undefined });
   } catch (err) {
     logRouteFail("/api/orders", 500, err instanceof Error ? err.message : "err");
     handleServerError(res, err);
@@ -644,7 +658,61 @@ app.get("/api/edit/unlock", publicRateLimiter, async (req: Request, res: Respons
   }
 });
 
-app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: Response) => {
+function normalizePhoneDigits(raw: unknown): string {
+  return String(raw || "").replace(/[^\d]/g, "");
+}
+
+function phonesMatch(storedOrder: Order, inputPhone: string): boolean {
+  const input = normalizePhoneDigits(inputPhone);
+  if (input.length < 7) return false;
+  const candidates = [
+    normalizePhoneDigits(storedOrder.customerPhone),
+    normalizePhoneDigits(storedOrder.customerContact),
+  ].filter(Boolean);
+  const inputTail = input.slice(-9);
+  return candidates.some((c) => c === input || (c.length >= 9 && c.slice(-9) === inputTail));
+}
+
+function toPublicOrderSummary(order: Order, includeDownload: boolean) {
+  const isPhysical = order.paymentMethod === "cod" || order.deliveryKind === "shipping";
+  const downloadUrl =
+    includeDownload && !isPhysical && (order.status === "paid" || order.status === "delivered")
+      ? order.downloadUrl ||
+        `/api/download/${createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60)}`
+      : null;
+  const subtotalEGPMinor =
+    typeof order.subtotalEGPMinor === "number"
+      ? order.subtotalEGPMinor
+      : order.items?.[0]?.priceMinor ?? Math.max(0, order.totalEGPMinor - (order.shippingEGPMinor || 0));
+  return {
+    code: order.code,
+    editionSlug: order.editionSlug,
+    editionTitle: order.items?.[0]?.title || order.editionSlug,
+    status: order.status,
+    statusLabelAr: ORDER_STATUS_LABELS[order.status]?.ar || order.status,
+    subtotalEGPMinor,
+    shippingEGPMinor: order.shippingEGPMinor || 0,
+    discountCode: order.discountCode || undefined,
+    discountAmountEGPMinor: order.discountAmountEGPMinor || 0,
+    totalEGPMinor: order.totalEGPMinor,
+    currency: order.currency || "EGP",
+    paymentMethod: order.paymentMethod,
+    governorate: order.governorate || "",
+    size: order.size || order.items?.[0]?.size || "",
+    isPhysical,
+    downloadUrl,
+    editCode: (order as { editCode?: string }).editCode || null,
+    editProduct: (order as { editCode?: string }).editCode
+      ? EDIT_TEMPLATE_BY_SLUG[order.editionSlug] || null
+      : null,
+    createdAt: order.createdAt,
+    timeline: Array.isArray(order.timeline)
+      ? order.timeline.map((t) => ({ status: t.status, at: t.at, note: t.note }))
+      : [{ status: order.status, at: order.updatedAt || order.createdAt }],
+  };
+}
+
+app.get("/api/order-done/:code", publicRateLimiter, async (req: Request, res: Response) => {
   const code = String(req.params.code || "").trim().toUpperCase();
   if (!isValidOrderCode(code)) {
     res.status(400).json({ error: "صيغة كود الطلب غير صحيحة." });
@@ -660,24 +728,82 @@ app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: 
       res.status(404).json({ error: "لا يوجد طلب مطابق لهذا الكود." });
       return;
     }
+    res.setHeader("Cache-Control", "no-store");
+    res.json(toPublicOrderSummary(order, true));
+  } catch (err) {
+    logRouteFail("/api/order-done", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: Response) => {
+  const code = String(req.params.code || "").trim().toUpperCase();
+  const phone = String(req.query.phone || "").trim();
+  if (!isValidOrderCode(code)) {
+    res.status(400).json({ error: "صيغة كود الطلب غير صحيحة." });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "لا يوجد طلب مطابق لهذا الكود." });
+      return;
+    }
+    if (phone && !phonesMatch(order, phone)) {
+      res.status(403).json({ error: "رقم الهاتف غير مطابق لهذا الطلب." });
+      return;
+    }
     // Never expose PII, contact, email, phone, or receipt on this public endpoint
-    res.json({
-      code: order.code,
-      status: order.status,
-      statusLabelAr: ORDER_STATUS_LABELS[order.status]?.ar || order.status,
-      editionTitle: order.items?.[0]?.title || order.editionSlug,
-      downloadUrl:
-        order.status === "paid" || order.status === "delivered"
-          ? order.downloadUrl ||
-            `/api/download/${createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60)}`
-          : null,
-      editCode: (order as { editCode?: string }).editCode || null,
-      editProduct: (order as { editCode?: string }).editCode
-        ? EDIT_TEMPLATE_BY_SLUG[order.editionSlug] || null
-        : null,
-    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json(toPublicOrderSummary(order, true));
   } catch (err) {
     logRouteFail("/api/order-status", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/order-status/:code/resend-link", publicRateLimiter, async (req: Request, res: Response) => {
+  const code = String(req.params.code || "").trim().toUpperCase();
+  const phone = String(req.body?.phone || "").trim();
+  if (!isValidOrderCode(code) || !phone) {
+    res.status(400).json({ error: "أدخل كود الطلب ورقم الهاتف المستخدم عند الشراء." });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const order = await getDoc<Order>("orders", code);
+    if (!order || !phonesMatch(order, phone)) {
+      res.status(403).json({ error: "كود الطلب أو رقم الهاتف غير متطابقين." });
+      return;
+    }
+    if (order.paymentMethod === "cod" || order.deliveryKind === "shipping") {
+      res.status(400).json({ error: "هذا طلب شحن ملابس ولا يحتاج رابط تحميل." });
+      return;
+    }
+    if (order.status !== "paid" && order.status !== "delivered") {
+      res.status(403).json({ error: "الرابط يصدر فقط بعد اعتماد الدفع." });
+      return;
+    }
+    const token = createSignedDownloadToken(order.editionSlug, order.code, 7 * 24 * 60 * 60);
+    const downloadUrl = `/api/download/${token}`;
+    await patchDoc("orders", order.code, {
+      downloadUrl,
+      updatedAt: new Date().toISOString(),
+    });
+    res.json({
+      ok: true,
+      downloadUrl,
+      message: "تم إصدار رابط تحميل جديد صالح لمدة 7 أيام.",
+    });
+  } catch (err) {
+    logRouteFail("/api/order-status/resend-link", 500, err instanceof Error ? err.message : "err");
     handleServerError(res, err);
   }
 });
@@ -877,9 +1003,8 @@ app.post("/api/orders/:code/approve", requireOwner, async (req: Request, res: Re
       "editions",
       order.editionSlug
     ).catch(() => null);
-    const physicalFlag =
-      edition?.physical === true ||
-      /cod|dropship|ship|physical/i.test(String(edition?.fulfillment ?? ""));
+    const orderSize = order.size || order.items?.[0]?.size || "";
+    const physicalFlag = isPhysicalItem(edition) || order.paymentMethod === "cod";
     const paidAt = new Date().toISOString();
     if (physicalFlag) {
       const updated = await appendOrderTransition(
@@ -890,11 +1015,14 @@ app.post("/api/orders/:code/approve", requireOwner, async (req: Request, res: Re
           paidAt,
           fulfillment: "supplier_order_pending",
           fulfillmentStage: "awaiting_supplier_order",
-          deliveryKind: "physical",
+          deliveryKind: "shipping",
         },
-        "تم تأكيد التحويل — الطلب دخل التجهيز: طلب المورد ثم الشحن."
+        "تم تأكيد الطلب — دخل التجهيز: طلب المورد ثم الشحن."
       );
-      res.json({ ok: true, delivery: "fulfillment", order: updated, next: "supplier_order" });
+      const whatsappText = `أهلاً ${order.customerName}، تم تأكيد طلبك من مداد (${order.code}) — ${
+        order.items?.[0]?.title || order.editionSlug
+      }${orderSize ? ` | المقاس: ${orderSize}` : ""}${order.governorate ? ` | المحافظة: ${order.governorate}` : ""}.\nالدفع كاش للمندوب عند الاستلام.`;
+      res.json({ ok: true, delivery: "fulfillment", order: updated, next: "supplier_order", whatsappText });
       return;
     }
     const paid = await appendOrderTransition(
@@ -919,6 +1047,29 @@ app.post("/api/orders/:code/approve", requireOwner, async (req: Request, res: Re
     res.json({ ok: true, delivery: "download", order: delivered, downloadUrl, whatsappText });
   } catch (err) {
     logRouteFail("/api/orders/approve", 500, err instanceof Error ? err.message : "err");
+    handleServerError(res, err);
+  }
+});
+
+app.delete("/api/orders/:code", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const code = String(req.params.code || "").trim().toUpperCase();
+    const order = await getDoc<Order>("orders", code);
+    if (!order) {
+      res.status(404).json({ error: "Order not found" });
+      return;
+    }
+    if (!isTestOrder(order) && req.query.force !== "1") {
+      res.status(400).json({ error: "لحماية بيانات المبيعات الحقيقية، لا يُحذف إلا الطلبات التجريبية." });
+      return;
+    }
+    await deleteDoc("orders", code);
+    res.json({ ok: true, code });
+  } catch (err) {
     handleServerError(res, err);
   }
 });
@@ -1005,9 +1156,15 @@ app.post("/api/orders/:code/deliver", requireOwner, async (req: Request, res: Re
       { downloadUrl },
       "تم تجهيز رسالة التسليم للمالك لإرسالها للعميل."
     );
-    const whatsappText = `أهلاً ${order.customerName}، تم تأكيد طلبك من مداد (${order.code}) — ${
-      order.items?.[0]?.title || order.editionSlug
-    }.\nرابط التحميل (صالح لمدة 7 أيام):\n${fullLink}`;
+    const orderSize = order.size || order.items?.[0]?.size || "";
+    const whatsappText =
+      order.paymentMethod === "cod" || order.deliveryKind === "shipping"
+        ? `أهلاً ${order.customerName}، طلبك من مداد (${order.code}) — ${
+            order.items?.[0]?.title || order.editionSlug
+          }${orderSize ? ` | المقاس: ${orderSize}` : ""}${order.governorate ? ` | المحافظة: ${order.governorate}` : ""} في طريقه إليك.`
+        : `أهلاً ${order.customerName}، تم تأكيد طلبك من مداد (${order.code}) — ${
+            order.items?.[0]?.title || order.editionSlug
+          }.\nرابط التحميل (صالح لمدة 7 أيام):\n${fullLink}`;
     res.json({ ok: true, order: updated, whatsappText });
   } catch (err) {
     handleServerError(res, err);
@@ -1554,6 +1711,139 @@ app.patch("/api/studio/products/:id", requireOwner, async (req: Request, res: Re
   }
 });
 
+app.post("/api/studio/products/bulk-status", requireOwner, async (req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).filter(Boolean).slice(0, 100) : [];
+  const nextStatus = String(req.body?.status || "");
+  if (ids.length === 0 || !["draft", "ready", "published"].includes(nextStatus)) {
+    res.status(400).json({ error: "اختر المنتجات والحالة المطلوبة." });
+    return;
+  }
+  try {
+    let updated = 0;
+    const skipped: Array<{ id: string; reason: string }> = [];
+    const now = new Date().toISOString();
+    for (const id of ids) {
+      const p = await getDoc<Product>("products", id).catch(() => null);
+      if (!p) {
+        skipped.push({ id, reason: "غير موجود" });
+        continue;
+      }
+      if (nextStatus === "published" && (!Number.isSafeInteger(p.priceEGPMinor) || p.priceEGPMinor <= 0)) {
+        skipped.push({ id, reason: "السعر 0.00 ج.م — لا يمكن النشر قبل تحديد سعر" });
+        continue;
+      }
+      await patchDoc("products", id, { status: nextStatus, updatedAt: now });
+      if (p.slug && nextStatus !== "published") {
+        await patchDoc("editions", p.slug, { status: "unpublished", updatedAt: now }).catch(() => undefined);
+      } else if (p.slug && nextStatus === "published") {
+        await patchDoc("editions", p.slug, { status: "published", updatedAt: now }).catch(() => undefined);
+      }
+      updated += 1;
+    }
+    res.json({ ok: true, updated, skipped });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/studio/migrate-physical", requireOwner, async (_req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const [products, editions] = await Promise.all([
+      listCollection<Product>("products", 200),
+      listCollection<Edition>("editions", 200),
+    ]);
+    const digitalKeywords = /ميزانية|دفتر|كتاب|دليل|قالب|باكدج|كورس|رمضان|budget|planner|ebook|course|template/i;
+    const isDigitalRecord = (r: { slug?: string; title?: string; deliveryKind?: string; flagship?: boolean }) =>
+      r.flagship === true ||
+      r.slug === FLAGSHIP_SLUG ||
+      r.slug === "ramadan-planner-1448" ||
+      digitalKeywords.test(String(r.title || ""));
+    const now = new Date().toISOString();
+    let productsMigrated = 0;
+    let editionsMigrated = 0;
+    for (const p of products) {
+      if (isDigitalRecord(p)) continue;
+      if (p.type === "physical" && p.physical === true && p.deliveryKind === "shipping" && p.fulfillment === "cod_dropship") {
+        continue;
+      }
+      await patchDoc("products", p.id, {
+        type: "physical",
+        physical: true,
+        deliveryKind: "shipping",
+        fulfillment: "cod_dropship",
+        sizes: Array.isArray(p.sizes) && p.sizes.length > 0 ? p.sizes : [...CLOTHING_SIZES],
+        updatedAt: now,
+      });
+      productsMigrated += 1;
+    }
+    for (const e of editions) {
+      if (isDigitalRecord(e)) continue;
+      if (e.type === "physical" && e.physical === true && e.deliveryKind === "shipping" && e.fulfillment === "cod_dropship") {
+        continue;
+      }
+      await patchDoc("editions", e.slug, {
+        type: "physical",
+        physical: true,
+        deliveryKind: "shipping",
+        fulfillment: "cod_dropship",
+        format: "ملابس · توصيل",
+        sizes: Array.isArray(e.sizes) && e.sizes.length > 0 ? e.sizes : [...CLOTHING_SIZES],
+        updatedAt: now,
+      });
+      editionsMigrated += 1;
+    }
+    res.json({ ok: true, productsMigrated, editionsMigrated });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/studio/cleanup-zero-drafts", requireOwner, async (_req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const products = await listCollection<Product>("products", 200);
+    const removed: string[] = [];
+    for (const p of products) {
+      const emptyDraft =
+        p.status === "draft" &&
+        (!p.priceEGPMinor || p.priceEGPMinor <= 0) &&
+        (!Array.isArray(p.items) || p.items.length === 0);
+      if (emptyDraft) {
+        await deleteDoc("products", p.id);
+        removed.push(p.id);
+      }
+    }
+    res.json({ ok: true, removedCount: removed.length, removed });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/studio/seed-flagship", requireOwner, async (_req: Request, res: Response) => {
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const settings = await readSettingsOrDefault();
+    const out = await seedFlagshipBudgetPlanner(settings);
+    res.json(out);
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
 app.delete("/api/studio/products/:id", requireOwner, async (req: Request, res: Response) => {
   if (getCredentialsStatus() === "missing") {
     res.status(503).json({ error: "server credentials missing" });
@@ -1853,12 +2143,242 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, 
 });
 
 // ==================================================
+// AI Sales Manager Control Plane (/api/manager/*)
+// ==================================================
+
+let memoryManagerState: SalesManagerState = defaultSalesManagerState();
+let memoryManagerActions: AiActionLog[] = [];
+
+async function readManagerState(): Promise<SalesManagerState> {
+  if (getCredentialsStatus() === "missing") return memoryManagerState;
+  try {
+    const doc = await getDoc<SalesManagerState>("settings", "sales_manager");
+    return doc ? { ...defaultSalesManagerState(), ...doc } : defaultSalesManagerState();
+  } catch {
+    return memoryManagerState;
+  }
+}
+
+async function saveManagerState(next: SalesManagerState): Promise<SalesManagerState> {
+  const stamped = { ...next, updatedAt: new Date().toISOString() };
+  memoryManagerState = stamped;
+  if (getCredentialsStatus() === "service-account") {
+    await setDoc("settings", "sales_manager", stamped as unknown as Record<string, unknown>, {
+      merge: true,
+    });
+  }
+  return stamped;
+}
+
+async function appendManagerAction(entry: AiActionLog): Promise<void> {
+  memoryManagerActions = [entry, ...memoryManagerActions].slice(0, 50);
+  if (getCredentialsStatus() === "service-account") {
+    await setDoc("ai_actions", entry.id, entry as unknown as Record<string, unknown>).catch(() => undefined);
+  }
+}
+
+app.get("/api/manager/actions", requireOwner, async (_req: Request, res: Response) => {
+  try {
+    const state = await readManagerState();
+    let actions: AiActionLog[] = memoryManagerActions;
+    let paidOrdersCount = 0;
+    let grossEGPMinor = 0;
+    const pendingApprovals: Array<{ kind: string; id: string; title: string; reason: string; href: string }> = [];
+
+    if (getCredentialsStatus() === "service-account") {
+      const [dbActions, orders, products] = await Promise.all([
+        listCollection<AiActionLog>("ai_actions", 50).catch(() => []),
+        listCollection<Order>("orders", 200).catch(() => []),
+        listCollection<Product>("products", 200).catch(() => []),
+      ]);
+      actions = dbActions.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      for (const o of orders) {
+        if (o.status === "paid" || o.status === "delivered") {
+          paidOrdersCount += 1;
+          grossEGPMinor += Number(o.totalEGPMinor || 0);
+        }
+        if (o.status === "pending_review" || o.status === "awaiting_transfer") {
+          pendingApprovals.push({
+            kind: "order",
+            id: o.code,
+            title: `طلب ${o.code} — ${o.customerName}`,
+            reason: o.status === "pending_review" ? "بانتظار المراجعة والتأكيد" : "بانتظار إثبات التحويل",
+            href: "/app/orders",
+          });
+        }
+      }
+      for (const p of products) {
+        if (p.status === "ready" && (p.priceEGPMinor || 0) > 0) {
+          pendingApprovals.push({
+            kind: "publish",
+            id: p.id,
+            title: p.title,
+            reason: "جاهز للمراجعة والنشر",
+            href: `/app/prepare/${p.id}`,
+          });
+        }
+      }
+    }
+
+    res.json({
+      ok: true,
+      state,
+      actions: actions.slice(0, 30),
+      pendingApprovals: pendingApprovals.slice(0, 20),
+      realSales: { paidOrdersCount, grossEGPMinor },
+    });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/manager/mode", requireOwner, async (req: Request, res: Response) => {
+  const mode = String(req.body?.mode || "").toUpperCase() as SalesManagerMode;
+  if (!["OFF", "ASSISTED", "AUTO"].includes(mode)) {
+    res.status(400).json({ error: "وضع غير صالح (OFF / ASSISTED / AUTO)." });
+    return;
+  }
+  try {
+    const current = await readManagerState();
+    const next = await saveManagerState({ ...current, mode });
+    await appendManagerAction({
+      id: `act_${crypto.randomBytes(5).toString("hex")}`,
+      specialist: "system",
+      action: `تغيير الوضع إلى ${mode}`,
+      reason: "قرار يدوي من المالك",
+      costUSD: 0,
+      result: `تم ضبط مدير المبيعات على ${mode}.`,
+      status: "done",
+      createdAt: new Date().toISOString(),
+    });
+    res.json({ ok: true, state: next });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/manager/kill", requireOwner, async (req: Request, res: Response) => {
+  const active = Boolean(req.body?.active);
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 200) : "";
+  try {
+    const current = await readManagerState();
+    const next = await saveManagerState({
+      ...current,
+      killSwitch: active,
+      killReason: active ? reason || "إيقاف يدوي من المالك" : "",
+      ownerAlert: active ? reason || "تم تفعيل زر «إيقاف الكل» — النظام متوقف." : "",
+    });
+    await appendManagerAction({
+      id: `act_${crypto.randomBytes(5).toString("hex")}`,
+      specialist: "system",
+      action: active ? "تفعيل إيقاف الكل" : "استئناف التشغيل",
+      reason: reason || "قرار يدوي من المالك",
+      costUSD: 0,
+      result: active ? "تم إيقاف العمليات التلقائية على السيرفر." : "تم استئناف التشغيل.",
+      status: "done",
+      createdAt: new Date().toISOString(),
+    });
+    res.json({ ok: true, state: next });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+app.post("/api/manager/spend-limit", requireOwner, async (req: Request, res: Response) => {
+  const raw = req.body?.spendLimitMinor;
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 0) {
+    res.status(400).json({ error: "أدخل حد إنفاق صحيح بالقرش (0 أو أكثر)." });
+    return;
+  }
+  try {
+    const current = await readManagerState();
+    const next = await saveManagerState({ ...current, spendLimitMinor: raw });
+    res.json({ ok: true, state: next });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
+// ==================================================
 // The engine (one unattended loop, one shared database)
 // ==================================================
 
 mountEngine(app);
 mountCompany(app);
 mountOwnerStudio(app);
+
+// ==================================================
+// SEO: robots.txt & sitemap.xml
+// ==================================================
+
+function getCanonicalBaseUrl(req: Request): string {
+  const configured = (process.env.SITE_URL || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+  const host = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim();
+  return host ? `${proto}://${host}` : "https://medad-5xq1.onrender.com";
+}
+
+function escapeHtmlAttr(str: string): string {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+app.get("/robots.txt", (req: Request, res: Response) => {
+  const base = getCanonicalBaseUrl(req);
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.send(
+    [
+      "User-agent: *",
+      "Allow: /",
+      "Disallow: /app/",
+      "Disallow: /api/",
+      "Disallow: /p/*/done/",
+      `Sitemap: ${base}/sitemap.xml`,
+      "",
+    ].join("\n")
+  );
+});
+
+app.get("/sitemap.xml", async (req: Request, res: Response) => {
+  const base = getCanonicalBaseUrl(req);
+  const staticPaths = ["/", "/products", "/track", "/returns", "/terms", "/privacy", "/shipping", "/support"];
+  let editionUrls: Array<{ loc: string; lastmod: string }> = [];
+  if (getCredentialsStatus() === "service-account") {
+    try {
+      const all = await listCollection<Edition>("editions", 200);
+      editionUrls = all
+        .filter((e) => e.status === "published" && isValidSlug(e.slug))
+        .map((e) => ({
+          loc: `${base}/p/${encodeURIComponent(e.slug)}`,
+          lastmod: String(e.updatedAt || e.createdAt || new Date().toISOString()).slice(0, 10),
+        }));
+    } catch {
+      editionUrls = [];
+    }
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const entries = [
+    ...staticPaths.map((p) => ({ loc: `${base}${p}`, lastmod: today })),
+    ...editionUrls,
+  ];
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...entries.map(
+      (u) => `  <url><loc>${escapeHtmlAttr(u.loc)}</loc><lastmod>${u.lastmod}</lastmod></url>`
+    ),
+    "</urlset>",
+    "",
+  ].join("\n");
+  res.setHeader("Content-Type", "application/xml; charset=utf-8");
+  res.setHeader("Cache-Control", "public, max-age=1800");
+  res.send(xml);
+});
 
 // ==================================================
 // Static / Vite SPA Hosting
@@ -1916,9 +2436,102 @@ async function start(): Promise<void> {
         },
       })
     );
-    app.get("*", (_req, res) => {
+    const indexHtmlPath = path.join(distDir, "index.html");
+    const indexHtmlTemplate = fs.readFileSync(indexHtmlPath, "utf8");
+
+    app.get("*", async (req, res) => {
+      const base = getCanonicalBaseUrl(req);
+      const reqPath = req.path || "/";
+      let title = "مداد | MIDAD — متجر ملابس وإصدارات رقمية في مصر";
+      let description =
+        "متجر مداد — قمصان نوم وبيجامات وأطقم رجالية بأسعار واضحة مع الدفع عند الاستلام، وإصدارات رقمية جاهزة للتحميل الفوري بعد اعتماد الدفع.";
+      let ogImage = `${base}/images/hero-midad.jpg`;
+      let jsonLd = "";
+
+      if (reqPath === "/products") {
+        title = "جميع المنتجات — مداد | MIDAD";
+        description = "تصفح كتالوج مداد الكامل: ملابس بيت وأطقم رجالية وأطفال وإصدارات رقمية قابلة للتحميل.";
+      } else if (reqPath === "/track") {
+        title = "تتبع طلبك — مداد | MIDAD";
+        description = "تابع حالة طلبك في مداد باستخدام كود الطلب ورقم الهاتف، وأعد إصدار رابط التحميل للمنتجات الرقمية.";
+      } else if (reqPath === "/returns") {
+        title = "الاستبدال والاسترجاع — مداد | MIDAD";
+        description = "سياسة الاستبدال والاسترجاع خلال ١٤ يوماً وفق قانون حماية المستهلك المصري.";
+      } else if (reqPath === "/terms") {
+        title = "الشروط والأحكام — مداد | MIDAD";
+        description = "شروط وأحكام الشراء والشحن والتسليم في متجر مداد.";
+      } else if (reqPath === "/privacy") {
+        title = "سياسة الخصوصية — مداد | MIDAD";
+        description = "كيف نحمي بياناتك الشخصية ومعلومات طلبك في متجر مداد.";
+      } else if (reqPath === "/shipping") {
+        title = "الشحن والتوصيل — مداد | MIDAD";
+        description = "مواعيد وتكلفة الشحن داخل جميع محافظات مصر مع الدفع عند الاستلام.";
+      } else if (reqPath === "/support") {
+        title = "الدعم والتواصل — مداد | MIDAD";
+        description = "تواصل مع فريق دعم مداد عبر واتساب أو البريد الإلكتروني.";
+      } else {
+        const m = reqPath.match(/^\/p\/([^/]+)$/);
+        if (m && isValidSlug(decodeURIComponent(m[1])) && getCredentialsStatus() === "service-account") {
+          const slug = decodeURIComponent(m[1]);
+          try {
+            const ed = await getDoc<Edition>("editions", slug);
+            if (ed && ed.status === "published") {
+              title = `${ed.title} — مداد | MIDAD`;
+              description = (ed.subtitle || ed.description || description).slice(0, 160);
+              ogImage = `${base}/api/editions/${encodeURIComponent(slug)}/cover`;
+              const schemaObj = {
+                "@context": "https://schema.org",
+                "@type": "Product",
+                name: ed.title,
+                description: (ed.description || ed.subtitle || "").slice(0, 300),
+                image: ogImage,
+                sku: ed.slug,
+                brand: { "@type": "Brand", name: "مداد | MIDAD" },
+                offers: {
+                  "@type": "Offer",
+                  url: `${base}/p/${encodeURIComponent(slug)}`,
+                  priceCurrency: "EGP",
+                  price: (ed.priceEGPMinor / 100).toFixed(2),
+                  availability: "https://schema.org/InStock",
+                },
+              };
+              jsonLd = `<script type="application/ld+json">${JSON.stringify(schemaObj).replace(/</g, "\\u003c")}</script>`;
+            }
+          } catch {
+            // fall back to default meta
+          }
+        }
+      }
+
+      const canonical = `${base}${reqPath}`;
+      let html = indexHtmlTemplate
+        .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtmlAttr(title)}</title>`)
+        .replace(
+          /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="description" content="${escapeHtmlAttr(description)}" />`
+        )
+        .replace(
+          /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:title" content="${escapeHtmlAttr(title)}" />`
+        )
+        .replace(
+          /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:description" content="${escapeHtmlAttr(description)}" />`
+        );
+      const extraHead = [
+        `<link rel="canonical" href="${escapeHtmlAttr(canonical)}" />`,
+        `<meta property="og:url" content="${escapeHtmlAttr(canonical)}" />`,
+        `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />`,
+        `<meta name="twitter:title" content="${escapeHtmlAttr(title)}" />`,
+        `<meta name="twitter:description" content="${escapeHtmlAttr(description)}" />`,
+        `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />`,
+        jsonLd,
+      ]
+        .filter(Boolean)
+        .join("\n    ");
+      html = html.replace("</head>", `    ${extraHead}\n  </head>`);
       res.setHeader("Cache-Control", "no-store, must-revalidate");
-      res.sendFile(path.join(distDir, "index.html"));
+      res.status(200).send(html);
     });
   } else {
     const vite = await createViteServer({

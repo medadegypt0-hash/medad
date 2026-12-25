@@ -2,6 +2,7 @@ export const DB_ID_REQUIRED_MESSAGE =
   "FIRESTORE_DATABASE_ID is required; refusing to fall back to (default)";
 
 export type ProductType =
+  | "physical"
   | "ebook"
   | "digital"
   | "bundle"
@@ -13,7 +14,10 @@ export type ProductLanguage = "ar" | "en";
 export type TargetMarket = "EG" | "GULF" | "WORLD";
 export type ProductStatus = "draft" | "ready" | "published";
 export type EditionStatus = "draft" | "published" | "unpublished";
-export type DeliveryKind = "file" | "bundle" | "course";
+export type DeliveryKind = "file" | "bundle" | "course" | "shipping";
+
+export const CLOTHING_SIZES = ["S", "M", "L", "XL", "2XL", "3XL"] as const;
+export type ClothingSize = (typeof CLOTHING_SIZES)[number];
 
 export type OrderStatus =
   | "pending_review"
@@ -74,6 +78,13 @@ export interface Product {
   id: string;
   externalId?: string;
   type: ProductType;
+  physical?: boolean;
+  fulfillment?: string;
+  category?: string;
+  sizes?: string[];
+  fabric?: string;
+  care?: string;
+  flagship?: boolean;
   title: string;
   titleEn: string;
   subtitle?: string;
@@ -102,6 +113,13 @@ export interface Edition {
   slug: string;
   productId: string;
   type: ProductType;
+  physical?: boolean;
+  fulfillment?: string;
+  category?: string;
+  sizes?: string[];
+  fabric?: string;
+  care?: string;
+  flagship?: boolean;
   title: string;
   titleEn: string;
   subtitle: string;
@@ -128,6 +146,7 @@ export interface OrderItem {
   title: string;
   priceMinor: number;
   qty: 1;
+  size?: string;
 }
 
 export interface OrderTimelineEntry {
@@ -141,6 +160,7 @@ export interface Order {
   code: string;
   editionSlug: string;
   items: OrderItem[];
+  size?: string;
   subtotalEGPMinor?: number;
   totalEGPMinor: number;
   /** Shipping the customer pays the courier on delivery, added on top of the product price. */
@@ -156,6 +176,7 @@ export interface Order {
   customerPhone?: string;
   receiptUrl?: string | null;
   status: OrderStatus;
+  deliveryKind?: string;
   artifactKey?: string;
   artifactContentType?: string;
   artifactFilename?: string;
@@ -164,6 +185,7 @@ export interface Order {
   lastDownloadedAt?: string;
   rejectionReason?: string;
   paidAt?: string;
+  deliveredAt?: string;
   timeline?: OrderTimelineEntry[];
   createdAt: string;
   updatedAt: string;
@@ -185,6 +207,11 @@ export interface PublicSettings {
   refundPolicy: string;
   licenseLine: string;
   adminEmails: string[];
+  legalName?: string;
+  commercialRegister?: string;
+  taxId?: string;
+  returnAddress?: string;
+  refundWindowDays?: string;
 }
 
 export interface Discount {
@@ -212,6 +239,7 @@ export interface ReplyThread {
 }
 
 export const PRODUCT_TYPES: ProductType[] = [
+  "physical",
   "ebook",
   "digital",
   "bundle",
@@ -231,6 +259,14 @@ export const PRODUCT_TYPE_META: Record<
     isLongForm: boolean;
   }
 > = {
+  physical: {
+    labelAr: "ملابس",
+    labelEn: "Clothing",
+    deliveryKind: "shipping",
+    formatLabelAr: "توصيل لباب البيت",
+    formatLabelEn: "Home Delivery",
+    isLongForm: false,
+  },
   ebook: {
     labelAr: "كتاب",
     labelEn: "E-Book",
@@ -280,6 +316,23 @@ export const PRODUCT_TYPE_META: Record<
     isLongForm: true,
   },
 };
+
+export function isPhysicalItem(
+  item: { type?: string; physical?: boolean; deliveryKind?: string; fulfillment?: string } | null | undefined
+): boolean {
+  if (!item) return false;
+  return (
+    item.physical === true ||
+    item.type === "physical" ||
+    item.deliveryKind === "shipping" ||
+    /cod|dropship|ship|physical/i.test(String(item.fulfillment ?? ""))
+  );
+}
+
+export function isTestOrder(order: { customerName?: string; customerContact?: string }): boolean {
+  const hay = `${order.customerName || ""} ${order.customerContact || ""}`;
+  return /test\s*buyer|test\s*order|تجربة|اختبار|تيست/i.test(hay);
+}
 
 export const TARGET_MARKET_LABELS: Record<TargetMarket, { ar: string; en: string }> = {
   EG: { ar: "مصر", en: "Egypt" },
@@ -399,6 +452,13 @@ export function computeDiscountAmountMinor(
   return amount;
 }
 
+export function buildWhatsappHref(whatsappNumber: string | undefined, message?: string): string {
+  const clean = String(whatsappNumber || "").replace(/[^\d]/g, "");
+  if (!clean) return "";
+  const query = message ? `?text=${encodeURIComponent(message)}` : "";
+  return `https://wa.me/${clean}${query}`;
+}
+
 export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   brandName: "مداد | MIDAD",
   supportEmail: "",
@@ -411,8 +471,13 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   cardEnabled: false,
   currencyMode: "EGP",
   rateUSDToEGP: "50.00",
-  deliveryTimeNote: "",
-  refundPolicy: "تُطبّق سياسة الاسترداد المعتمدة في إعدادات المتجر قبل إتمام الشراء.",
+  deliveryTimeNote: "التوصيل من ٣ إلى ٥ أيام عمل داخل مصر حسب المحافظة.",
+  refundPolicy: "الاستبدال والاسترجاع خلال ١٤ يوم من الاستلام وفق قانون حماية المستهلك المصري، و٣٠ يوم في حالة وجود عيب تصنيع.",
   licenseLine: "ترخيص استخدام رقمي شخصي أو تجاري وفق الفئة المختارة من مداد (MIDAD).",
   adminEmails: [],
+  legalName: "",
+  commercialRegister: "",
+  taxId: "",
+  returnAddress: "",
+  refundWindowDays: "14",
 };

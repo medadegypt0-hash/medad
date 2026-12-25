@@ -39,7 +39,7 @@ export function AssistantSheet({
   const [messages, setMessages] = useState<ChatEntry[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [slowWake, setSlowWake] = useState(false);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const sentInitialRef = useRef<string>("");
 
@@ -51,9 +51,8 @@ export function AssistantSheet({
     setMessages(nextHistory);
     setInput("");
     setLoading(true);
-    setSlowWake(false);
+    setLastFailedPrompt(null);
 
-    const wakeTimer = window.setTimeout(() => setSlowWake(true), 8000);
     try {
       const res = await apiSendAssistantMessage(
         nextHistory.map((m) => ({ role: m.role, text: m.text })),
@@ -70,6 +69,7 @@ export function AssistantSheet({
         },
       ]);
     } catch (err) {
+      setLastFailedPrompt(clean);
       setMessages((prev) => [
         ...prev,
         {
@@ -77,14 +77,12 @@ export function AssistantSheet({
           text:
             err instanceof Error
               ? err.message
-              : "تعذر الرد حالياً، تواصل معنا مباشرة عبر واتساب.",
+              : "تعذر الرد حالياً، يمكنك إعادة المحاولة أو مراسلتنا عبر واتساب.",
           fallback: true,
           whatsappNumber,
         },
       ]);
     } finally {
-      window.clearTimeout(wakeTimer);
-      setSlowWake(false);
       setLoading(false);
     }
   };
@@ -226,12 +224,22 @@ export function AssistantSheet({
             </div>
           ))}
 
+          {lastFailedPrompt && !loading && (
+            <button
+              type="button"
+              onClick={() => void sendMessage(lastFailedPrompt)}
+              className="min-h-[40px] cursor-pointer self-start rounded-[999px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 font-ui text-[12px] text-[#D4AF37] hover:border-[#D4AF37]"
+            >
+              {lang === "ar" ? "إعادة المحاولة" : "Retry"}
+            </button>
+          )}
+
           {loading && (
             <div className="space-y-2 rounded-[12px] border border-[rgba(255,255,255,0.06)] bg-[#131A28] p-4">
               <div className="midad-skeleton h-3 w-3/4 rounded" />
               <div className="midad-skeleton h-3 w-1/2 rounded" />
               <p className="pt-1 text-[11px] text-[#8A93A5]">
-                {slowWake ? "الخادم يستيقظ، قد يستغرق دقيقة" : "جارٍ التحميل…"}
+                {lang === "ar" ? "جارٍ تجهيز الرد…" : "Preparing reply…"}
               </p>
             </div>
           )}

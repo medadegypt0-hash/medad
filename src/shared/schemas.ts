@@ -32,6 +32,7 @@ export const packProductSchema = z.object({
 });
 
 export const GENERATED_SCHEMAS: Record<ProductType, z.ZodTypeAny> = {
+  physical: packProductSchema,
   ebook: longFormProductSchema,
   course: longFormProductSchema,
   digital: packProductSchema,

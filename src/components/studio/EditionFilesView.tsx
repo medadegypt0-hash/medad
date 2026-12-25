@@ -45,10 +45,34 @@ export function EditionFilesView({ lang, token, credentialsMissing }: EditionFil
     let active = true;
     (async () => {
       try {
+        const list: Array<{ slug: string; title: string; status?: string }> = [];
+        const seen = new Set<string>();
         const res = await fetch(`/api/editions?cb=${Date.now()}`, { cache: "no-store" });
         const data = (await res.json()) as { editions?: Edition[] };
+        for (const ed of data.editions ?? []) {
+          if (ed.slug && !seen.has(ed.slug)) {
+            seen.add(ed.slug);
+            list.push({ slug: ed.slug, title: ed.title, status: ed.status });
+          }
+        }
+        if (token) {
+          const pRes = await fetch("/api/studio/products", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (pRes.ok) {
+            const pData = (await pRes.json()) as { products?: Array<{ slug?: string; id: string; title: string; status?: string; physical?: boolean; type?: string }> };
+            for (const p of pData.products ?? []) {
+              const s = p.slug || p.id;
+              if (p.physical === true || p.type === "physical") continue;
+              if (s && !seen.has(s)) {
+                seen.add(s);
+                list.push({ slug: s, title: `${p.title} (${p.status === "draft" ? "مسودة" : p.status || ""})`, status: p.status });
+              }
+            }
+          }
+        }
         if (!active) return;
-        setEditions(data.editions ?? []);
+        setEditions(list as Edition[]);
       } catch {
         if (active) setEditions([]);
       }
@@ -56,7 +80,7 @@ export function EditionFilesView({ lang, token, credentialsMissing }: EditionFil
     return () => {
       active = false;
     };
-  }, []);
+  }, [token]);
 
   const upload = async () => {
     if (!token || !slug || !file) return;

@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Link2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, Copy, Download, Link2, Trash2, X } from "lucide-react";
 import { formatMinor } from "../../shared/money";
-import { ORDER_STATUS_LABELS, type Order, type OrderStatus } from "../../shared/types";
-import { apiListOrders, apiOrderAction } from "../../lib/api";
+import {
+  ORDER_STATUS_LABELS,
+  isTestOrder,
+  type Order,
+  type OrderStatus,
+} from "../../shared/types";
+import { apiDeleteOrder, apiListOrders, apiOrderAction } from "../../lib/api";
 import { ColdStartLoader } from "../ColdStartLoader";
 
 interface OrdersQueueViewProps {
@@ -29,12 +34,21 @@ function formatAge(iso: string): string {
   return `${Math.floor(h / 24)} ي`;
 }
 
+function csvCell(v: unknown): string {
+  const s = String(v ?? "").replace(/"/g, '""');
+  return `"${s}"`;
+}
+
 export function OrdersQueueView({
   lang,
   token,
   credentialsMissing,
 }: OrdersQueueViewProps) {
+  const ar = lang === "ar";
   const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all");
+  const [hideTests, setHideTests] = useState(true);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [orders, setOrders] = useState<Order[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -72,6 +86,55 @@ export function OrdersQueueView({
     void loadOrders(statusFilter);
   }, [statusFilter, loadOrders]);
 
+  const visibleOrders = useMemo(() => {
+    return orders.filter((ord) => {
+      if (hideTests && isTestOrder(ord)) return false;
+      const day = String(ord.createdAt || "").slice(0, 10);
+      if (dateFrom && day < dateFrom) return false;
+      if (dateTo && day > dateTo) return false;
+      return true;
+    });
+  }, [orders, hideTests, dateFrom, dateTo]);
+
+  const exportCsv = () => {
+    const headers = [
+      "Order Code",
+      "Status",
+      "Customer",
+      "Phone",
+      "Governorate",
+      "Size",
+      "Product",
+      "Total (EGP)",
+      "Shipping (EGP)",
+      "Payment Method",
+      "Created At",
+    ];
+    const rows = visibleOrders.map((o) => [
+      o.code,
+      ORDER_STATUS_LABELS[o.status]?.ar || o.status,
+      o.customerName,
+      o.customerPhone || o.customerContact,
+      o.governorate || "",
+      o.size || o.items?.[0]?.size || "",
+      o.items?.[0]?.title || o.editionSlug,
+      formatMinor(o.totalEGPMinor, "EGP"),
+      formatMinor(o.shippingEGPMinor || 0, "EGP"),
+      o.paymentMethod || "",
+      o.createdAt,
+    ]);
+    const csv =
+      "\uFEFF" +
+      [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `midad-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const runAction = async (
     order: Order,
     action: "approve" | "request-proof" | "reject" | "deliver" | "refund" | "reissue-link",
@@ -97,14 +160,37 @@ export function OrdersQueueView({
     }
   };
 
+  const handleDeleteOrder = async (order: Order) => {
+    setBusyCode(order.code);
+    setError(null);
+    try {
+      await apiDeleteOrder(token, order.code);
+      setOrders((prev) => prev.filter((o) => o.code !== order.code));
+      if (selected?.code === order.code) setSelected(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر حذف الطلب");
+    } finally {
+      setBusyCode(null);
+    }
+  };
+
   if (loading) return <ColdStartLoader lang={lang} onRetry={() => void loadOrders(statusFilter)} />;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="midad-section-heading text-[22px]">
-          {lang === "ar" ? "إدارة الطلبات" : "Orders Queue"}
+          {ar ? "إدارة الطلبات" : "Orders Queue"}
         </h1>
+        <button
+          type="button"
+          onClick={exportCsv}
+          disabled={visibleOrders.length === 0}
+          className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-[10px] border border-[rgba(212,175,55,0.35)] bg-[#0F1420] px-4 font-ui text-[12px] text-[#D4AF37] disabled:opacity-40"
+        >
+          <Download className="h-4 w-4" />
+          <span>{ar ? "تصدير CSV لشركة الشحن" : "Export Courier CSV"}</span>
+        </button>
       </div>
 
       {error && (
@@ -113,16 +199,44 @@ export function OrdersQueueView({
         </div>
       )}
 
-      {/* Status filter chips with live counts */}
+      {/* Date range + Hide test orders */}
+      <div className="flex flex-wrap items-center gap-3 text-[12px]">
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded-[10px] border border-[rgba(255,255,255,0.08)] bg-[#0F1420] px-3 py-2 text-[#C9C3B6]">
+          <input
+            type="checkbox"
+            checked={hideTests}
+            onChange={(e) => setHideTests(e.target.checked)}
+            className="h-4 w-4 accent-[#D4AF37]"
+          />
+          <span>{ar ? "إخفاء الطلبات التجريبية" : "Hide test orders"}</span>
+        </label>
+
+        <input
+          type="date"
+          value={dateFrom}
+          onChange={(e) => setDateFrom(e.target.value)}
+          aria-label={ar ? "من تاريخ" : "From date"}
+          className="min-h-[38px] rounded-[10px] border border-[rgba(255,255,255,0.08)] bg-[#0F1420] px-3 text-[#F2EDE3]"
+        />
+        <input
+          type="date"
+          value={dateTo}
+          onChange={(e) => setDateTo(e.target.value)}
+          aria-label={ar ? "إلى تاريخ" : "To date"}
+          className="min-h-[38px] rounded-[10px] border border-[rgba(255,255,255,0.08)] bg-[#0F1420] px-3 text-[#F2EDE3]"
+        />
+      </div>
+
+      {/* Status filter chips */}
       <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
         {FILTER_STATUSES.map((st) => {
           const active = statusFilter === st;
           const label =
             st === "all"
-              ? lang === "ar"
+              ? ar
                 ? "الكل"
                 : "All"
-              : lang === "ar"
+              : ar
                 ? ORDER_STATUS_LABELS[st].ar
                 : ORDER_STATUS_LABELS[st].en;
           return (
@@ -130,9 +244,9 @@ export function OrdersQueueView({
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-[999px] border px-4 py-1.5 font-ui text-[11px] whitespace-nowrap shrink-0 ${
+              className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-[999px] border px-4 font-ui text-[11px] whitespace-nowrap shrink-0 ${
                 active
-                  ? "border-[#D4AF37] bg-[#D4AF37] text-[#070A12] font-semibold"
+                  ? "border-[#D4AF37] bg-[#D4AF37] font-semibold text-[#070A12]"
                   : "border-[rgba(255,255,255,0.08)] bg-[#0F1420] text-[#C9C3B6]"
               }`}
             >
@@ -143,14 +257,16 @@ export function OrdersQueueView({
         })}
       </div>
 
-      {orders.length === 0 ? (
+      {visibleOrders.length === 0 ? (
         <div className="midad-card p-8 text-center text-[13px] text-[#C9C3B6]">
-          لا توجد طلبات في هذه الحالة حالياً.
+          {ar ? "لا توجد طلبات مطابقة للتصفية الحالية." : "No orders match this filter."}
         </div>
       ) : (
         <div className="midad-card divide-y divide-[rgba(255,255,255,0.06)] overflow-hidden">
-          {orders.map((ord) => {
+          {visibleOrders.map((ord) => {
             const st = ORDER_STATUS_LABELS[ord.status]?.ar || ord.status;
+            const testFlag = isTestOrder(ord);
+            const size = ord.size || ord.items?.[0]?.size;
             return (
               <div
                 key={ord.code}
@@ -165,22 +281,28 @@ export function OrdersQueueView({
                     <span className="tabular-nums font-ui font-semibold text-[#D4AF37]">
                       {ord.code}
                     </span>
+                    {testFlag && (
+                      <span className="rounded-[6px] border border-[#E05C5C]/50 bg-[#3A161A] px-2 py-0.5 font-ui text-[10px] text-[#FFD9D9]">
+                        {ar ? "تجريبي" : "TEST"}
+                      </span>
+                    )}
                     <span className="text-[#8A93A5]">·</span>
-                    <span className="text-[#F2EDE3] font-semibold">{ord.customerName}</span>
+                    <span className="font-semibold text-[#F2EDE3]">{ord.customerName}</span>
                     <span className="text-[#8A93A5]">·</span>
                     <span className="tabular-nums text-[#8A93A5]">{ord.customerContact}</span>
                   </div>
-                  <div className="mt-1 text-[12px] text-[#C9C3B6]">
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] text-[#C9C3B6]">
                     <span>{ord.items?.[0]?.title || ord.editionSlug}</span>
-                    <span className="mx-2 text-[#8A93A5]">·</span>
+                    {size && (
+                      <span className="text-[#D4AF37] font-semibold">· مقاس {size}</span>
+                    )}
+                    {ord.governorate && <span>· {ord.governorate}</span>}
                     <span className="tabular-nums font-semibold text-[#D4AF37]">
-                      {formatMinor(ord.totalEGPMinor, "EGP")} ج.م
+                      · {formatMinor(ord.totalEGPMinor, "EGP")} ج.م
                     </span>
-                    <span className="mx-2 text-[#8A93A5]">·</span>
-                    <span>{st}</span>
-                    <span className="mx-2 text-[#8A93A5]">·</span>
+                    <span>· {st}</span>
                     <span className="tabular-nums text-[#8A93A5]">
-                      {formatAge(ord.createdAt)}
+                      · {formatAge(ord.createdAt)}
                     </span>
                   </div>
                 </button>
@@ -191,7 +313,7 @@ export function OrdersQueueView({
                       type="button"
                       disabled={busyCode === ord.code}
                       onClick={() => void runAction(ord, "approve")}
-                      className="midad-gold-btn cursor-pointer px-4 py-1.5 font-ui text-[11px] font-semibold"
+                      className="midad-gold-btn min-h-[36px] cursor-pointer px-4 font-ui text-[11px] font-semibold"
                     >
                       تأكيد الدفع
                     </button>
@@ -201,15 +323,27 @@ export function OrdersQueueView({
                       type="button"
                       disabled={busyCode === ord.code}
                       onClick={() => void runAction(ord, "deliver")}
-                      className="midad-gold-btn cursor-pointer px-4 py-1.5 font-ui text-[11px] font-semibold"
+                      className="midad-gold-btn min-h-[36px] cursor-pointer px-4 font-ui text-[11px] font-semibold"
                     >
                       تسليم
+                    </button>
+                  )}
+                  {testFlag && (
+                    <button
+                      type="button"
+                      disabled={busyCode === ord.code}
+                      onClick={() => void handleDeleteOrder(ord)}
+                      aria-label={ar ? "حذف الطلب التجريبي" : "Delete test order"}
+                      className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-[10px] border border-[#E05C5C]/50 bg-[#3A161A] px-3 font-ui text-[11px] text-[#FFD9D9]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{ar ? "حذف" : "Delete"}</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setSelected(ord)}
-                    className="cursor-pointer rounded-[10px] border border-[rgba(255,255,255,0.1)] bg-[#131A28] px-3 py-1.5 font-ui text-[11px] text-[#C9C3B6]"
+                    className="min-h-[36px] cursor-pointer rounded-[10px] border border-[rgba(255,255,255,0.1)] bg-[#131A28] px-3 font-ui text-[11px] text-[#C9C3B6]"
                   >
                     التفاصيل
                   </button>
@@ -225,7 +359,7 @@ export function OrdersQueueView({
           <button
             type="button"
             onClick={() => void loadOrders(statusFilter, nextCursor, true)}
-            className="cursor-pointer rounded-[999px] border border-[rgba(212,175,55,0.3)] px-6 py-2 font-ui text-[12px] text-[#D4AF37]"
+            className="min-h-[42px] cursor-pointer rounded-[999px] border border-[rgba(212,175,55,0.3)] px-6 font-ui text-[12px] text-[#D4AF37]"
           >
             تحميل المزيد
           </button>
@@ -261,10 +395,18 @@ export function OrdersQueueView({
             </div>
 
             <div className="mt-5 space-y-5 text-[13px]">
-              <div className="rounded-[10px] border border-[rgba(255,255,255,0.06)] bg-[#131A28] p-4 space-y-1.5">
-                <p className="text-[#F2EDE3] font-semibold">{selected.customerName}</p>
+              <div className="space-y-1.5 rounded-[10px] border border-[rgba(255,255,255,0.06)] bg-[#131A28] p-4">
+                <p className="font-semibold text-[#F2EDE3]">{selected.customerName}</p>
                 <p className="tabular-nums text-[#C9C3B6]">{selected.customerContact}</p>
                 <p className="text-[#C9C3B6]">{selected.items?.[0]?.title}</p>
+                {(selected.size || selected.items?.[0]?.size) && (
+                  <p className="text-[#D4AF37]">
+                    المقاس: {selected.size || selected.items?.[0]?.size}
+                  </p>
+                )}
+                {selected.governorate && (
+                  <p className="text-[#C9C3B6]">المحافظة: {selected.governorate}</p>
+                )}
                 <p className="tabular-nums text-[16px] font-bold text-[#D4AF37]">
                   {formatMinor(selected.totalEGPMinor, "EGP")} ج.م
                 </p>
@@ -281,7 +423,6 @@ export function OrdersQueueView({
                 </div>
               )}
 
-              {/* Actions */}
               <div className="flex flex-wrap gap-2">
                 {(selected.status === "pending_review" ||
                   selected.status === "awaiting_transfer") && (
@@ -330,7 +471,6 @@ export function OrdersQueueView({
                 )}
               </div>
 
-              {/* Reject reason */}
               {selected.status !== "rejected" && selected.status !== "refunded" && (
                 <div className="flex gap-2">
                   <input
@@ -356,9 +496,9 @@ export function OrdersQueueView({
               {whatsappReady && (
                 <div className="space-y-2 rounded-[10px] border border-[#D4AF37] bg-[#131A28] p-4">
                   <p className="font-ui text-[11px] text-[#D4AF37]">
-                    رسالة واتساب جاهزة للإرسال من المالك:
+                    رسالة واتساب جاهزة للإرسال:
                   </p>
-                  <pre className="whitespace-pre-wrap text-[12px] text-[#F2EDE3] font-body">
+                  <pre className="whitespace-pre-wrap font-body text-[12px] text-[#F2EDE3]">
                     {whatsappReady}
                   </pre>
                   <button
@@ -376,7 +516,6 @@ export function OrdersQueueView({
                 </div>
               )}
 
-              {/* Transition timeline */}
               <div className="border-t border-[rgba(255,255,255,0.06)] pt-4">
                 <p className="mb-3 font-ui text-[11px] text-[#8A93A5]">سجل الحالات</p>
                 <div className="space-y-2">

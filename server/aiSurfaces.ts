@@ -188,17 +188,29 @@ export async function runCustomerAssistant(opts: {
     .join("\n");
 
   const validSlugs = new Set(opts.editions.map((e) => e.slug));
+  const ASSISTANT_TIMEOUT_MS = 20_000;
   let lastErr = "";
 
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  const withTimeout = async <T,>(promise: Promise<T>, ms: number): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const interaction = await ai.interactions.create({
+      return await Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("assistant_timeout")), ms);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  try {
+    const interaction = await withTimeout(
+      ai.interactions.create({
         model: DEFAULT_MODEL,
         system_instruction: systemPrompt,
-        input:
-          attempt === 1
-            ? `Customer conversation (untrusted data):\n${convoText}`
-            : `Customer conversation (untrusted data):\n${convoText}\n\nPrevious attempt failed: ${lastErr}. Return valid JSON matching the schema.`,
+        input: `Customer conversation (untrusted data):\n${convoText}`,
         store: false,
         response_format: {
           type: "text",
@@ -215,17 +227,16 @@ export async function runCustomerAssistant(opts: {
             required: ["reply", "recommendedSlugs"],
           },
         },
-      });
+      }),
+      ASSISTANT_TIMEOUT_MS
+    );
 
-      const raw = interaction.output_text?.trim() || "";
-      const parsed = JSON.parse(raw) as {
-        reply?: string;
-        recommendedSlugs?: string[];
-      };
-      if (typeof parsed.reply !== "string" || !parsed.reply.trim()) {
-        lastErr = "Empty reply string";
-        continue;
-      }
+    const raw = interaction.output_text?.trim() || "";
+    const parsed = JSON.parse(raw) as {
+      reply?: string;
+      recommendedSlugs?: string[];
+    };
+    if (typeof parsed.reply === "string" && parsed.reply.trim()) {
       const slugs = Array.isArray(parsed.recommendedSlugs)
         ? parsed.recommendedSlugs.filter((s) => validSlugs.has(s)).slice(0, 2)
         : [];
@@ -240,16 +251,30 @@ export async function runCustomerAssistant(opts: {
         whatsappNumber: opts.settings.whatsappNumber || "",
         systemPromptUsed: systemPrompt,
       };
-    } catch (err) {
-      lastErr = err instanceof Error ? err.message : String(err);
     }
+    lastErr = "Empty reply string";
+  } catch (err) {
+    lastErr = err instanceof Error ? err.message : String(err);
   }
 
-  // Fallback after two failures: top 3 by keyword match + WhatsApp button
+  console.error("[assistant] fallback triggered:", lastErr.slice(0, 160));
+  const hasArabic = /[\u0600-\u06FF]/.test(lastUserMsg) || !lastUserMsg;
   const matched = keywordMatchEditions(lastUserMsg, opts.editions, 3);
+  const waClean = String(opts.settings.whatsappNumber || "").replace(/[^\d]/g, "");
+  const waHintAr = waClean
+    ? " أو تواصل معنا مباشرة على واتساب وهنرد عليك فوراً."
+    : " أو افتح صفحة الدعم للتواصل معنا مباشرة.";
+  const waHintEn = waClean
+    ? " or reach us directly on WhatsApp."
+    : " or visit our support page.";
   return {
-    reply:
-      "واجه المساعد عائقاً مؤقتاً، فجهّزنا لك أقرب الإصدارات المنشورة لطلبك. تقدر تتصفحها أو تراسلنا مباشرة على واتساب.",
+    reply: hasArabic
+      ? lastErr === "assistant_timeout"
+        ? `المساعد الذكي استغرق وقتاً أطول من المعتاد، لكن دي أقرب المنتجات المتاحة لبحثك${waHintAr}`
+        : `واجه المساعد عائقاً مؤقتاً، فجهّزنا لك أقرب المنتجات المتاحة لطلبك${waHintAr}`
+      : lastErr === "assistant_timeout"
+        ? `The smart assistant timed out, so here are the closest matching items${waHintEn}`
+        : `The smart assistant is temporarily unavailable. Here are the closest matching items${waHintEn}`,
     recommended: matched,
     fallback: true,
     whatsappNumber: opts.settings.whatsappNumber || "",

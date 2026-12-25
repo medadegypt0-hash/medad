@@ -303,7 +303,7 @@ async function readTootRadarSignals(): Promise<{ signals: DemandSignal[]; note: 
 }
 
 async function ensureSignals(): Promise<DemandSignal[]> {
- const existing = await listCollection (SIGNALS, 100);
+ const existing = await listCollection<DemandSignal>(SIGNALS, 100);
  if (existing.length > 0) return existing;
 
  const written: DemandSignal[] = [];
@@ -474,8 +474,8 @@ async function generateViaAmun(
  }
 }
 
-async function newestAmunProduct(): Promise {
- const products = await listCollection ("products", 100);
+async function newestAmunProduct(): Promise<Product | null> {
+ const products = await listCollection<Product>("products", 100);
  const withContent = products.filter(
  (product) => Array.isArray(product.items) && product.items.length > 0
  );
@@ -543,13 +543,25 @@ function composePost(product: {
 
 // ---------------------------------------------------------------- the loop
 
-export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
+function hasFirestoreConfig(): boolean {
+ return (
+ Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()) &&
+ getCredentialsStatus() !== "missing"
+ );
+}
+
+export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise<EngineDecision> {
  const at = nowIso();
  const decisionId = `dec_${crypto.randomBytes(5).toString("hex")}`;
  const steps: EngineStep[] = [];
  const blockers: string[] = [];
 
- if (getCredentialsStatus() === "missing") {
+ if (!hasFirestoreConfig()) {
+ const dbMissing = !(process.env.FIRESTORE_DATABASE_ID ?? "").trim();
+ const credsMissing = getCredentialsStatus() === "missing";
+ const missingReasons: string[] = [];
+ if (dbMissing) missingReasons.push("FIRESTORE_DATABASE_ID missing");
+ if (credsMissing) missingReasons.push("service account missing");
  const blocked: EngineDecision = {
  id: decisionId,
  at,
@@ -557,15 +569,16 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  status: "blocked",
  signalId: "",
  signalTopic: "",
- why: "Firestore credentials are missing on this server, so the engine cannot read or write the shared database.",
- steps: [{ step: "credentials", status: "failed", detail: "service account missing" }],
- blockers: ["server credentials missing"],
+ why: dbMissing
+ ? "FIRESTORE_DATABASE_ID is not set on this server, so the engine cannot read or write the shared database."
+ : "Firestore credentials are missing on this server, so the engine cannot read or write the shared database.",
+ steps: [{ step: "credentials", status: "failed", detail: missingReasons.join(", ") }],
+ blockers: dbMissing ? ["FIRESTORE_DATABASE_ID missing"] : ["server credentials missing"],
  };
- await writeDecision(blocked);
  return blocked;
  }
 
- const decisions = await listCollection (DECISIONS, 100);
+ const decisions = await listCollection<EngineDecision>(DECISIONS, 100);
  // Count only the drafts AMUN actually generated today. A run that failed at generate used
  // to spend the whole day's quota, so the loop locked itself out until midnight. A restart
  // still cannot buy another draft: only a finished generation counts.
@@ -612,6 +625,50 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  return blocked;
  }
 
+  const normalizeTopic = (s: string) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+      .replace(/[أإآٱ]/g, "ا")
+      .replace(/ة/g, "ه")
+      .replace(/ى/g, "ي")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const usedTopics = new Set(
+    decisions
+      .filter((d) => d.productId || d.status === "drafted")
+      .map((d) => normalizeTopic(d.signalTopic))
+      .filter(Boolean)
+  );
+  const existingProducts = await listCollection<Product>("products", 100).catch(() => []);
+  for (const p of existingProducts) {
+    if (p.title) usedTopics.add(normalizeTopic(p.title));
+  }
+  const normalizedSignalTopic = normalizeTopic(signal.topic);
+  if (normalizedSignalTopic && usedTopics.has(normalizedSignalTopic)) {
+    const skipped: EngineDecision = {
+      id: decisionId,
+      at,
+      trigger,
+      status: "idle",
+      signalId: signal.id,
+      signalTopic: signal.topic,
+      why: `Topic "${signal.topic}" already has a draft or decision; refusing to duplicate.`,
+      steps: [
+        {
+          step: "dedupe",
+          status: "skipped",
+          detail: "Duplicate topic skipped without creating a draft.",
+        },
+      ],
+      blockers: [],
+    };
+    await writeDecision(skipped);
+    await patchDoc(SIGNALS, signal.id, { usedByDecisionId: decisionId }).catch(() => undefined);
+    return skipped;
+  }
+
  let generated = await generateViaAmun(signal);
   if (!generated.ok && /abort|unreachable|fetch failed/i.test(generated.reason)) {
     generated = await generateViaAmun(signal);
@@ -623,6 +680,17 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  let status: EngineDecision["status"] = "queued";
 
  if (generated.ok) {
+  const validPrice = Number.isSafeInteger(generated.product.priceEGPMinor) && generated.product.priceEGPMinor > 0;
+  const hasItems = Array.isArray(generated.product.items) && generated.product.items.length > 0;
+  if (!validPrice || !hasItems) {
+    status = "blocked";
+    steps.push({
+      step: "validate",
+      status: "failed",
+      detail: `Refused to save draft "${generated.product.title}" (priceEGPMinor=${generated.product.priceEGPMinor}, items=${generated.product.items.length}).`,
+    });
+    blockers.push("Draft rejected: price must be greater than 0 and content cannot be empty.");
+  } else {
  const draft: Product = {
  ...buildBriefDraft(signal, decisionId),
  title: generated.product.title,
@@ -657,21 +725,18 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  "AMUN returned no cover or fewer than three preview images, so publishing this draft will be refused until the images are added."
  );
  }
+  }
  } else {
  steps.push({ step: "generate", status: "failed", detail: generated.reason });
  blockers.push(generated.reason);
-
- const brief = buildBriefDraft(signal, decisionId);
- await setDoc("products", brief.id, brief as unknown as Record<string, unknown>);
- productId = brief.id;
  steps.push({
- step: "draft",
- status: "ok",
- detail: `Draft ${brief.id} saved with the engine's brief, marked pending_amun.`,
+  step: "draft",
+  status: "skipped",
+  detail: "Refused to save an empty 0.00 EGP brief draft without price and content.",
  });
 
  const existing = await newestAmunProduct();
- if (existing) {
+ if (existing && existing.priceEGPMinor > 0) {
  queueProduct = existing;
  queueCover = coverOf(existing);
  steps.push({
@@ -680,7 +745,7 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  detail: `Queued a post for the newest AMUN product already in MIDAD: ${existing.id} "${existing.title}".`,
  });
  } else {
- blockers.push("No AMUN-generated product exists in MIDAD to queue.");
+ blockers.push("No priced AMUN-generated product exists in MIDAD to queue.");
  }
  }
 
@@ -742,9 +807,9 @@ export async function runCycle(trigger: "auto" | "manual" | "tick"): Promise {
  return decision;
 }
 
-async function writeDecision(decision: EngineDecision): Promise {
+async function writeDecision(decision: EngineDecision): Promise<void> {
  await setDoc(DECISIONS, decision.id, decision as unknown as Record<string, unknown>);
- const previous = await getDoc (STATE, STATE_ID).catch(() => null);
+ const previous = await getDoc<EngineState>(STATE, STATE_ID).catch(() => null);
  const state: EngineState = {
  enabled: String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off",
  intervalMinutes: intervalMinutes(),
@@ -763,7 +828,8 @@ async function writeDecision(decision: EngineDecision): Promise {
 let running = false;
 let schedulerStarted = false;
 
-async function scheduledRun(trigger: "auto" | "tick"): Promise {
+async function scheduledRun(trigger: "auto" | "tick"): Promise<void> {
+ if (!hasFirestoreConfig()) return;
  if (running) return;
  running = true;
  try {
@@ -776,8 +842,9 @@ async function scheduledRun(trigger: "auto" | "tick"): Promise {
  }
 }
 
-export async function isDue(): Promise {
- const state = await getDoc (STATE, STATE_ID).catch(() => null);
+export async function isDue(): Promise<boolean> {
+ if (!hasFirestoreConfig()) return false;
+ const state = await getDoc<EngineState>(STATE, STATE_ID).catch(() => null);
  if (!state?.lastRunAt) return true;
  const last = Date.parse(state.lastRunAt);
  if (!Number.isFinite(last)) return true;
@@ -789,6 +856,12 @@ function startScheduler(): void {
  schedulerStarted = true;
  if (String(process.env.ENGINE_AUTO ?? "on").toLowerCase() === "off") {
  console.log("[engine] auto run is off (ENGINE_AUTO=off)");
+ return;
+ }
+ if (!hasFirestoreConfig()) {
+ console.log(
+ "[engine] scheduler paused: FIRESTORE_DATABASE_ID or Firestore credentials not configured"
+ );
  return;
  }
  const every = intervalMinutes() * 60 * 1000;
@@ -805,11 +878,23 @@ function startScheduler(): void {
 
 export function mountEngine(app: Express): void {
  app.get("/api/engine/health", async (_req: Request, res: Response) => {
+ if (!hasFirestoreConfig()) {
+ res.status(503).json({
+ ok: false,
+ autoRun: String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off",
+ intervalMinutes: intervalMinutes(),
+ maxDraftsPerDay: maxDraftsPerDay(),
+ credentials: getCredentialsStatus(),
+ databaseIdConfigured: Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()),
+ error: "Firestore not configured (missing FIRESTORE_DATABASE_ID or credentials)",
+ });
+ return;
+ }
  try {
- const state = await getDoc (STATE, STATE_ID).catch(() => null);
- const decisions = await listCollection (DECISIONS, 100).catch(() => []);
- const queue = await listCollection (QUEUE, 100).catch(() => []);
- const products = await listCollection ("products", 100).catch(() => []);
+ const state = await getDoc<EngineState>(STATE, STATE_ID).catch(() => null);
+ const decisions = await listCollection<EngineDecision>(DECISIONS, 100).catch(() => []);
+ const queue = await listCollection<Record<string, unknown>>(QUEUE, 100).catch(() => []);
+ const products = await listCollection<Product>("products", 100).catch(() => []);
  res.json({
  ok: true,
  autoRun: String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off",
@@ -838,7 +923,7 @@ export function mountEngine(app: Express): void {
  // endpoint is also the wake-up signal: if a run is due, start one now, without
  // blocking the response. The daily cap and AMUN's own spend guards still apply.
  const autoRun = String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off";
- if (autoRun && (await isDue())) {
+ if (hasFirestoreConfig() && autoRun && (await isDue())) {
  void scheduledRun("auto");
  }
  } catch (err) {
@@ -875,7 +960,7 @@ export function mountEngine(app: Express): void {
 
  app.get("/api/engine/decisions", requireOwnerOrEngineKey, async (_req: Request, res: Response) => {
  try {
- const decisions = await listCollection (DECISIONS, 100);
+ const decisions = await listCollection<EngineDecision>(DECISIONS, 100);
  decisions.sort((a, b) => (b.at || "").localeCompare(a.at || ""));
  res.json({ decisions: decisions.slice(0, 30) });
  } catch (err) {
@@ -885,8 +970,8 @@ export function mountEngine(app: Express): void {
 
  app.get("/api/engine/queue", requireOwnerOrEngineKey, async (_req: Request, res: Response) => {
  try {
- const queue = await listCollection (QUEUE, 100);
- queue.sort((a, b) => (b.at || "").localeCompare(a.at || ""));
+ const queue = await listCollection<{ at?: string } & Record<string, unknown>>(QUEUE, 100);
+ queue.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
  res.json({ queue });
  } catch (err) {
  sendError(res, err);

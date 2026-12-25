@@ -22,6 +22,11 @@ export function ColdStartLoader({
     return () => window.clearInterval(t);
   }, [failed]);
 
+  // Delay showing the loader by 2s so fast loads feel instant.
+  if (elapsed < 2 && !failed) {
+    return null;
+  }
+
   const showWakeup = elapsed >= 8 && !failed;
   const showTimeoutFail = elapsed >= 75 || failed;
 

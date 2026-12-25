@@ -18,7 +18,13 @@ function isIos(): boolean {
   return iosDevice || ipadOs;
 }
 
-export function InstallAppBanner({ lang }: { lang: "ar" | "en" }) {
+export function InstallAppBanner({
+  lang,
+  hidden = false,
+}: {
+  lang: "ar" | "en";
+  hidden?: boolean;
+}) {
   const [installed, setInstalled] = useState<boolean>(() => isStandalone());
   const [dismissed, setDismissed] = useState(false);
   const [promptEvent, setPromptEvent] = useState<BipEvent | null>(null);
@@ -41,7 +47,7 @@ export function InstallAppBanner({ lang }: { lang: "ar" | "en" }) {
     };
   }, []);
 
-  if (installed || dismissed) return null;
+  if (hidden || installed || dismissed) return null;
 
   const ios = isIos();
   const ar = lang === "ar";
@@ -62,7 +68,7 @@ export function InstallAppBanner({ lang }: { lang: "ar" | "en" }) {
   };
 
   return (
-    <div className="sticky top-0 z-40 w-full border-b border-[rgba(212,175,55,0.35)] bg-[#0B1120]">
+    <div className="relative z-30 w-full border-b border-[rgba(212,175,55,0.28)] bg-[#0B1120]">
       <div className="mx-auto flex max-w-[1200px] items-center gap-3 px-4 py-2.5">
         <button
           type="button"

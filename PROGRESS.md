@@ -1,36 +1,45 @@
 # MIDAD Progress Log (`feat/midad-merged`)
 
-Last updated: 2026-12-21
-Branch: `feat/midad-merged` (branched from GitHub `4d73521`, backup `feat/phase1-safe-sales` at `067d003` untouched)
-`src/components/AuthGate.tsx`: untouched (`git diff 4d73521 -- src/components/AuthGate.tsx` is empty).
-No push, publish, deploy, or Firestore deletion was performed.
+Last updated: 2026-12-25
+Branch: local AI Studio workspace (no `.git` directory present in container)
+`src/components/AuthGate.tsx`: untouched.
+No push, publish, deploy, or Firestore deletion was performed from this environment.
 
-## DONE (Phases 1 → 7 Complete)
-- **Phase 1 — Safe Sales (`5ee15aa`)**:
-  - Merged onto GitHub `4d73521` preserving `AuthGate.tsx`, PWA assets, `InstallAppBanner`, DB ID rule, and `/api/ingest/product` routes.
-  - `DELETE /api/ingest/product/:id` soft-deletes product and unpublishes linked edition(s); existing buyers keep downloads.
-  - S3 SigV4 persistence + pure in-memory rebuild fallback (`buildEditionArtifactBuffer`) when S3 env vars are unset (never returns 404).
-  - Server-only order creation & totals, `/api/order-done/:code`, locked `firestore.rules` (do NOT publish until server is live), prod refusal without `FIRESTORE_DATABASE_ID` and `DOWNLOAD_SIGNING_SECRET`.
-- **Phase 2 — AMUN Intake (`f758df7`)**:
-  - Extended `POST`/`PATCH` `/api/ingest/product` with `externalId` idempotent upsert, all 6 product types, `files` fetched strictly from `AMUN_ORIGIN` (no redirects) with `sha256` & byte-size check, S3 storage, and `aiDisclosure`.
-- **Phase 3 — Paymob Payments (`63f0b66`)**:
-  - Complete 3-step Paymob checkout + HMAC-SHA512 webhook verification + exact amount/currency/order match + idempotent pay-once transition issuing 7-day signed link; manual methods always require owner approval; `settings.cardEnabled` stays `false`.
-- **Phase 4 — Channels (`1b0acc7`)**:
-  - Unified adapter interface for Etsy Open API v3, Salla Merchant API v2, Gumroad API v2 (official docs verified — `POST /v2/products` + manual export ZIP fallback), and Amazon KDP manual export ZIP with AI-disclosure checklist (no browser bots).
-  - Added `/app/channels` product × channel matrix UI.
-- **Phase 5 — AI Sales Manager (`3574931`)**:
-  - 4 specialists (`channel_expert`, `pricing_advisor`, `receipt_checker`, `customer_agent`), Zod schemas, `OFF`/`ASSISTED` (default)/`AUTO` modes, global server-enforced kill switch («إيقاف الكل»), spend limit `0`, 3-failure circuit breaker, audit log (`ai_actions`), and updated `/app/today` UI.
-- **Phase 6 — Send to TOOT (`3c87f82`)**:
-  - `server/tootClient.ts` with `x-midad-key`, exponential backoff retries, deterministic `eventId`, and strict zero-PII allowlist. Wired to publish, unpublish, Paymob first-paid, and owner manual approve.
-- **Phase 7 — Remove Duplicates**:
-  - Product generator gated behind `MIDAD_GENERATOR` (default `true`, generator code preserved); `false` hides UI entry and returns `403` on `/api/generate/product`.
-  - Updated `.env.example` with all required env var placeholders.
+## DONE (Phases 1 → 7 + Final Build Pass Complete)
+- **Build & Lint Verification**: `npm run build` (`vite build && esbuild server.ts ... && node scripts/verify-build.mjs`) and `npm run lint` (`tsc --noEmit`) both pass with **zero errors**.
+- **Phase 1 — Safe Sales**: S3 SigV4 persistence + Firestore `edition_files` / Cloudinary delivery (removed broken `resolveSafeDeliveryFile` fallback), server-only order creation & totals, `/api/order-done/:code`, locked `firestore.rules`, production guards for `FIRESTORE_DATABASE_ID` and `DOWNLOAD_SIGNING_SECRET`.
+- **Dead Duplicates & Build Blockers Removed**: Deleted duplicate `apiCreateOrder`, `company-ai8/9/10.ts`, `server/ownerStudio (2).ts`, `src/components/studio/OwnerStudioView (2).tsx`, and moved `server/engine.ts/index.ts` → `server/engine/index.ts`.
+- **Physical Clothing vs Digital Editions**: Added `physical` product type (`"ملابس"`), `shipping` delivery kind, `CLOTHING_SIZES` (`S`–`3XL`), required size selection on product & checkout pages, and owner-only migration endpoint `POST /api/studio/migrate-physical`.
+- **Draft Hygiene & Flagship Digital Edition**: Added Arabic dedupe + zero-price draft rejection in `engine-core.ts`, `POST /api/studio/cleanup-zero-drafts`, and `POST /api/studio/seed-flagship` for «دفتر ميزانية البيت ٢٠٢٧» (`home-budget-planner-2027`, 199 EGP, real generated Arabic PDF stored in `edition_files`).
+- **Storefront, Catalog, Tracking & Policies**:
+  - Removed decorative cart; kept direct «اشترِ الآن».
+  - Persisted wishlist in `localStorage` (`medad_wishlist_v1`) with cross-tab `storage` sync.
+  - Added `/products` catalog page (Arabic normalized search, category/type/size/price filters, sort, pagination, empty-state category buttons).
+  - Added `/track` order tracking page (status timeline, size/governorate, digital download + phone-verified link regeneration).
+  - Replaced `msweq.com` hotlinks and garbled preview images with clean local assets in `/public/images/`.
+  - Expanded `/returns`, `/shipping`, `/terms`, `/privacy`, and `/support` with legal identity fields from `settings`.
+  - Added `/robots.txt`, `/sitemap.xml`, server-side meta/JSON-LD injection, and client `applyDocumentSeo`.
+  - Added 20s AI assistant timeout with clean fallback, retry button, and WhatsApp CTA.
+  - Added 2s loader delay, 5-minute keep-warm health ping, `/public/offline.html`, SW v3 caching, and non-blocking `InstallAppBanner` hidden on checkout/done/studio routes.
+- **Studio Management**:
+  - Added `/api/manager/actions|mode|kill|spend-limit` backend + inline spend limit editor and error feedback in `TodayView`.
+  - Added Arabic search, sort, bulk status bar, zero-price publish block, Amun Studio handoff link, and maintenance buttons in `ProductsListView`.
+  - Added test-order badge/delete/hide toggle, date range filter, size/governorate, and UTF-8 BOM courier CSV export in `OrdersQueueView`.
+  - Added Egyptian legal identity fields in `SettingsView` and draft listing in `EditionFilesView`.
+- **Phases 2 → 7** (previously completed): AMUN intake, Paymob adapter (`cardEnabled=false`), Channels matrix, AI Sales Manager, TOOT outbound client, and generator flag.
 
 ## IN PROGRESS
-- None.
+- None locally.
 
-## REMAINING (Manual Owner Steps & Live Cloud Tests)
-- Configure env vars (see final report) and run live smoke tests against real Firestore, S3, AMUN, Paymob, Etsy, Salla, Gumroad, and TOOT.
-- Publish `firestore.rules` ONLY AFTER the new server is live in production.
-- Keep `settings.cardEnabled = false` until a real Paymob charge + refund test passes.
-- Keep `MIDAD_GENERATOR=true` until AMUN covers all product types.
+## REMAINING (Live Cloud / Owner Actions)
+This container has no `.git` remote, no Render API credentials, and no live Firestore service account, so the following steps could not be executed here:
+1. Push changes to `medadegypt0-hash/medad` (`main`) and verify Render deploy `srv-dck523c0916s73cmnr90` (`https://medad-5xq1.onrender.com`).
+2. After the new server is live, sign in to `/app/products` and run:
+   - `POST /api/studio/migrate-physical` (migrates supplier items to `"ملابس"`).
+   - `POST /api/studio/cleanup-zero-drafts` (deletes empty 0.00 EGP drafts).
+   - `POST /api/studio/seed-flagship` (publishes «دفتر ميزانية البيت ٢٠٢٧» with its real PDF).
+3. Fill contact & legal identity fields in `/app/settings` (WhatsApp, support email, legal name, commercial register, tax ID, return address).
+4. Publish `firestore.rules` only after the new server is live.
+5. Keep `settings.cardEnabled = false` until a live Paymob charge + refund test passes.
+6. Verify the live buyer flow on `https://medad-5xq1.onrender.com`.
+

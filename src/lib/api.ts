@@ -1,4 +1,4 @@
-import type { Edition, Product, PublicSettings } from "../shared/types";
+import type { Edition, Order, OrderStatus, OrderTimelineEntry, Product, ProductStatus, PublicSettings } from "../shared/types";
 import type { PublicFirebaseConfig } from "./firebase";
 
 export interface HealthResponse {
@@ -105,20 +105,6 @@ export async function apiGetProduct(token: string, id: string): Promise<Product>
   return data.product as Product;
 }
 
-export async function apiCreateProduct(
-  token: string,
-  payload: Record<string, unknown>
-): Promise<Product> {
-  const res = await fetchWithTimeout("/api/studio/products", {
-    method: "POST",
-    headers: await authHeaders(token),
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data.product as Product;
-}
-
 export async function apiPatchProduct(
   token: string,
   id: string,
@@ -134,20 +120,26 @@ export async function apiPatchProduct(
   return data.product as Product;
 }
 
+export async function apiCreateProduct(
+  token: string,
+  payload: Record<string, unknown>
+): Promise<Product> {
+  const res = await fetchWithTimeout("/api/studio/products", {
+    method: "POST",
+    headers: await authHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data.product as Product;
+}
+
 export async function apiGenerateProduct(
   token: string,
-  payload: {
-    productId?: string;
-    type: Product["type"];
-    title: string;
-    description: string;
-    language: "ar" | "en";
-    targetMarket: "EG" | "GULF" | "WORLD";
-    itemCount: number;
-  }
+  payload: Record<string, unknown>
 ) {
   const res = await fetchWithTimeout(
-    "/api/generate/product",
+    "/api/studio/generate",
     {
       method: "POST",
       headers: await authHeaders(token),
@@ -155,6 +147,33 @@ export async function apiGenerateProduct(
     },
     90_000
   );
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data as {
+    ok: true;
+    product?: Product;
+    progress?: string;
+    generated: {
+      title: string;
+      titleEn: string;
+      subtitle: string;
+      description: string;
+      features: string[];
+      items: Product["items"];
+    };
+  };
+}
+
+export async function apiBulkUpdateProductStatus(
+  token: string,
+  ids: string[],
+  status: ProductStatus
+): Promise<{ ok: boolean; updated: number; skipped: Array<{ id: string; reason: string }> }> {
+  const res = await fetchWithTimeout("/api/studio/products/bulk-status", {
+    method: "POST",
+    headers: await authHeaders(token),
+    body: JSON.stringify({ ids, status }),
+  });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -186,7 +205,7 @@ export async function apiPublishProduct(
 }
 
 // ==================================================
-// Prompt 2: Discounts, Orders, Assistant & Copilot
+// Discounts, Orders, Tracking, Assistant & Copilot
 // ==================================================
 
 export async function apiCreateOrder(input: {
@@ -197,10 +216,11 @@ export async function apiCreateOrder(input: {
   customerEmail?: string;
   customerPhone?: string;
   governorate: string;
+  size?: string;
   paymentMethod: string;
   receiptUrl?: string | null;
   discountCode?: string;
-}): Promise<{ ok: boolean; totalEGPMinor?: number; shippingEGPMinor?: number; reason?: string }> {
+}): Promise<{ ok: boolean; code?: string; totalEGPMinor?: number; shippingEGPMinor?: number; reason?: string }> {
   const res = await fetchWithTimeout("/api/orders", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -208,10 +228,11 @@ export async function apiCreateOrder(input: {
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    return { ok: false, reason: String(data.reason || `تعذر إنشاء الطلب (${res.status}).`) };
+    return { ok: false, reason: String(data.reason || data.error || `تعذر إنشاء الطلب (${res.status}).`) };
   }
   return {
     ok: true,
+    code: typeof data.code === "string" ? data.code : input.code,
     totalEGPMinor: typeof data.totalEGPMinor === "number" ? data.totalEGPMinor : undefined,
     shippingEGPMinor: typeof data.shippingEGPMinor === "number" ? data.shippingEGPMinor : undefined,
   };
@@ -242,69 +263,78 @@ export async function apiGetPublicEdition(slug: string): Promise<Edition | null>
   return data.edition;
 }
 
-export async function apiGetOrderStatus(code: string) {
-  const res = await fetchWithTimeout(`/api/order-status/${encodeURIComponent(code)}`);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data as { code: string; status: string; statusLabelAr: string; editionTitle: string };
-}
-
-export interface CreateOrderResponse {
-  ok: true;
+export interface OrderStatusResponse {
   code: string;
   editionSlug: string;
-  status: string;
-  subtotalEGPMinor: number;
-  discountCode?: string;
-  discountAmountEGPMinor: number;
-  totalEGPMinor: number;
-  currency: "EGP";
-  createdAt: string;
+  status: OrderStatus;
+  statusLabelAr: string;
+  editionTitle: string;
+  totalEGPMinor?: number;
+  shippingEGPMinor?: number;
+  governorate?: string;
+  size?: string;
+  paymentMethod?: string;
+  isPhysical?: boolean;
+  downloadUrl: string | null;
+  editCode: string | null;
+  editProduct: string | null;
+  createdAt?: string;
+  timeline?: OrderTimelineEntry[];
 }
 
-export async function apiCreateOrder(payload: {
-  editionSlug: string;
-  customerName: string;
-  customerContact: string;
-  customerEmail?: string;
-  customerPhone?: string;
-  paymentMethod: "instapay" | "wallet" | "card" | "bank";
-  discountCode?: string;
-  receiptUrl?: string | null;
-}): Promise<CreateOrderResponse> {
-  const res = await fetchWithTimeout("/api/orders", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(
-      data.error || "لم نتمكن من إتمام الطلب: بيانات الطلب غير متطابقة. أعد المحاولة أو راسلنا."
-    );
-  }
-  return data as CreateOrderResponse;
+export async function apiGetOrderStatus(code: string, phone?: string): Promise<OrderStatusResponse> {
+  const qs = phone ? `?phone=${encodeURIComponent(phone.trim())}` : "";
+  const res = await fetchWithTimeout(`/api/order-status/${encodeURIComponent(code.trim().toUpperCase())}${qs}`, {}, 25_000);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data as OrderStatusResponse;
+}
+
+export async function apiResendOrderDownloadLink(
+  code: string,
+  phone: string
+): Promise<{ ok: boolean; downloadUrl?: string; message?: string }> {
+  const res = await fetchWithTimeout(
+    `/api/order-status/${encodeURIComponent(code.trim().toUpperCase())}/resend-link`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: phone.trim() }),
+    },
+    25_000
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
 }
 
 export interface OrderDoneSummary {
   code: string;
   editionSlug: string;
   editionTitle: string;
-  status: import("../shared/types").OrderStatus;
+  status: OrderStatus;
   statusLabelAr: string;
   subtotalEGPMinor: number;
+  shippingEGPMinor: number;
+  governorate?: string;
+  size?: string;
+  isPhysical?: boolean;
   discountCode?: string;
   discountAmountEGPMinor: number;
   totalEGPMinor: number;
   currency: "EGP" | "USD";
   paymentMethod?: string;
+  downloadUrl?: string | null;
+  editCode?: string | null;
+  editProduct?: string | null;
   createdAt: string;
+  timeline?: OrderTimelineEntry[];
 }
 
 export async function apiGetOrderDone(code: string): Promise<OrderDoneSummary | null> {
-  const res = await fetchWithTimeout(`/api/order-done/${encodeURIComponent(code)}`);
+  const res = await fetchWithTimeout(`/api/order-done/${encodeURIComponent(code.trim().toUpperCase())}`, {}, 25_000);
   if (res.status === 404) return null;
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data as OrderDoneSummary;
 }
@@ -335,9 +365,9 @@ export async function apiSendAssistantMessage(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages, page }),
     },
-    75_000
+    25_000
   );
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data as AssistantReplyPayload;
 }
@@ -352,10 +382,20 @@ export async function apiListOrders(token: string, status = "all", cursor = "") 
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data as {
-    orders: import("../shared/types").Order[];
+    orders: Order[];
     counts: Record<string, number>;
     nextCursor: string | null;
   };
+}
+
+export async function apiDeleteOrder(token: string, code: string): Promise<{ ok: true }> {
+  const res = await fetchWithTimeout(`/api/orders/${encodeURIComponent(code)}`, {
+    method: "DELETE",
+    headers: await authHeaders(token),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data as { ok: true };
 }
 
 export async function apiOrderAction(
@@ -376,7 +416,7 @@ export async function apiOrderAction(
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data as {
     ok: true;
-    order?: import("../shared/types").Order;
+    order?: Order;
     downloadUrl?: string;
     whatsappText?: string;
   };
@@ -407,7 +447,7 @@ export async function apiGenerateCopilotReplies(
       headers: await authHeaders(token),
       body: JSON.stringify({ customerMessage, orderCode }),
     },
-    75_000
+    35_000
   );
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
