@@ -2419,6 +2419,9 @@ async function start(): Promise<void> {
     // wording while the data underneath has already moved. Hashed assets keep their long cache.
     app.use(
       express.static(distDir, {
+        // The shell must go through the handler below so every page, home included, gets a
+        // canonical link, an og:image and its own title instead of the raw index.html.
+        index: false,
         setHeaders: (res, filePath) => {
           const name = path.basename(filePath);
           if (name === "sw.js" || name.endsWith(".webmanifest")) {
