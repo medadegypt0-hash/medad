@@ -53,6 +53,7 @@ import {
   getDocCached,
   getFirestoreConfig,
   listCollection,
+  listCollectionAll,
   listCollectionCached,
   patchDoc,
   setDoc,
@@ -1389,7 +1390,9 @@ app.get("/api/studio/products", requireOwner, async (_req: Request, res: Respons
     return;
   }
   try {
-    const products = await listCollection<Product>("products", 100);
+    // Every page, not one: with 119 products a single page silently dropped the newest ones,
+    // so a freshly created product never reached the studio's edition-files dropdown.
+    const products = await listCollectionAll<Product>("products", 100);
     products.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
     res.json({ products });
   } catch (err) {
@@ -2401,7 +2404,6 @@ app.get("/sitemap.xml", async (req: Request, res: Response) => {
 
 const EDIT_TEMPLATE_BY_SLUG: Record<string, string> = {
   "ramadan-planner-1448": "ramadan",
-  "home-budget-planner-2027": "budget2027",
 };
 const EDIT_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
