@@ -2480,8 +2480,12 @@ async function start(): Promise<void> {
         const m = reqPath.match(/^\/p\/([^/]+)$/);
         if (m && isValidSlug(decodeURIComponent(m[1])) && getCredentialsStatus() === "service-account") {
           const slug = decodeURIComponent(m[1]);
+          // A shared product link must preview the garment, not the shop front. The cover URL is
+          // derived from the slug alone, so set it before any read: a failed read must not leave
+          // the product page pointing at the store hero.
+          ogImage = `${base}/api/editions/${encodeURIComponent(slug)}/cover`;
           try {
-            const ed = await getDoc<Edition>("editions", slug);
+            const ed = await getDocCached<Edition>("editions", slug, 60_000);
             if (ed && ed.status === "published") {
               title = `${ed.title} — مداد | MIDAD`;
               description = (ed.subtitle || ed.description || description).slice(0, 160);
