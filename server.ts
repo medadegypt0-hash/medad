@@ -2404,6 +2404,7 @@ app.get("/sitemap.xml", async (req: Request, res: Response) => {
 
 const EDIT_TEMPLATE_BY_SLUG: Record<string, string> = {
   "ramadan-planner-1448": "ramadan",
+  "home-budget-planner-2027": "budget2027",
 };
 const EDIT_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
