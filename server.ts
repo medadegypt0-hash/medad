@@ -273,8 +273,17 @@ app.get("/api/editions/:slug/cover", async (req: Request, res: Response) => {
     return;
   }
   try {
-    const ed = await getDoc<Edition>("editions", slug);
-    const cover = ed && ed.status === "published" ? String(ed.coverImageUrl || "") : "";
+    // The store's own copy of the cover wins over any supplier URL: a supplier that moves or
+    // deletes an image must never blank the catalogue. Cached for a day so a cover costs at
+    // most one Firestore read per slug per day.
+    const local = await getDocCached<{ image?: string }>("edition_covers", slug, 86_400_000).catch(
+      () => null
+    );
+    let cover = String(local?.image || "");
+    if (!cover) {
+      const ed = await getDocCached<Edition>("editions", slug, 60_000);
+      cover = ed && ed.status === "published" ? String(ed.coverImageUrl || "") : "";
+    }
     if (!cover) {
       res.status(404).json({ error: "No cover for this edition" });
       return;
