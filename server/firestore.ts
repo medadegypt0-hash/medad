@@ -462,6 +462,57 @@ function noteListThrottle(): void {
   console.error(`[firestore] LIST throttled, backing off ${Math.round(waitMs / 1000)}s`);
 }
 
+/**
+ * Every page of a collection, not just the first.
+ *
+ * listCollection stops at one page, which silently hides anything past it: with more than
+ * 100 products a newly created one never appeared in the studio's lists. Callers that must
+ * see the whole collection use this instead.
+ */
+export async function listCollectionAll<T = Record<string, unknown>>(
+  collection: string,
+  pageSize = 100,
+  maxPages = 20
+): Promise<T[]> {
+  const out: T[] = [];
+  let pageToken = "";
+  for (let page = 0; page < maxPages; page += 1) {
+    if (Date.now() < listThrottleUntil) {
+      throw new FirestoreRequestError("Firestore LIST failed (429)", 429, collection, "*");
+    }
+    const { projectId, firestoreDatabaseId } = getFirestoreConfig();
+    const token = await getAccessToken();
+    const size = Math.min(Math.max(pageSize, 1), 100);
+    const url =
+      `${buildDocumentsBaseUrl(projectId, firestoreDatabaseId)}/${encodeURIComponent(collection)}` +
+      `?pageSize=${size}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+    const res = await fetch(url, { method: "GET", headers: { Authorization: `Bearer ${token}` } });
+    if (res.status === 404) return out;
+    if (res.status === 429) noteListThrottle();
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      logFirestoreError("listCollectionAll", collection, "*", res.status, text);
+      throw new FirestoreRequestError(
+        `Firestore LIST failed (${res.status})`,
+        res.status,
+        collection,
+        "*"
+      );
+    }
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
+      nextPageToken?: string;
+    };
+    out.push(...(json.documents ?? []).map((d) => decodeDocument<T>(d)));
+    listThrottleStep = 0;
+    listThrottleUntil = 0;
+    pageToken = json.nextPageToken || "";
+    if (!pageToken) break;
+  }
+  return out;
+}
+
+
 export async function listCollection<T = Record<string, unknown>>(
   collection: string,
   pageSize = 50
