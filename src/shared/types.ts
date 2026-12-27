@@ -19,6 +19,16 @@ export type DeliveryKind = "file" | "bundle" | "course" | "shipping";
 export const CLOTHING_SIZES = ["S", "M", "L", "XL", "2XL", "3XL"] as const;
 export type ClothingSize = (typeof CLOTHING_SIZES)[number];
 
+// A real measurement row in centimetres, taken from the supplier's own chart.
+// Nothing is ever estimated here: a row exists only when the supplier published it.
+export interface SizeChartRow {
+  size: string;
+  bust?: number | null;
+  waist?: number | null;
+  hips?: number | null;
+  length?: number | null;
+}
+
 export type OrderStatus =
   | "pending_review"
   | "awaiting_transfer"
@@ -130,6 +140,12 @@ export interface Edition {
   format: string;
   coverImageUrl: string;
   previewImages: string[];
+  /** Every real photo the supplier has for this product, cover first. */
+  gallery?: string[];
+  /** Supplier measurement rows in cm. Absent when the supplier published none. */
+  sizeChart?: SizeChartRow[];
+  /** The supplier's own sizing sentence, shown when there is no cm chart. */
+  sizeNote?: string;
   features: string[];
   deliveryKind: DeliveryKind;
   downloadPath: string;
