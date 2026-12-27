@@ -90,3 +90,15 @@ export function formatDisplayPrice(
   }
   return lang === "ar" ? `${num} ج.م` : `${num} EGP`;
 }
+
+// A product subtitle sometimes carries the price as a tail ("… · 850.00 EGP"). The page already
+// prints the price once, in its own line, so the tail is removed instead of shown twice.
+export function stripPriceTail(text: string): string {
+  if (!text) return "";
+  const cleaned = text
+    .replace(/\s*[·•]\s*[\d٠-٩][\d٠-٩.,]*\s*(?:EGP|ج\.م|جنيه)\s*$/i, "")
+    .replace(/\s*[-–—]\s*[\d٠-٩][\d٠-٩.,]*\s*(?:EGP|ج\.م|جنيه)\s*$/i, "")
+    .replace(/\s*[·•]\s*[\d٠-٩][\d٠-٩.,]*\s*$/i, "")
+    .trim();
+  return cleaned || text.trim();
+}
