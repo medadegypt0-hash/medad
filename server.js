@@ -2218,6 +2218,25 @@ function logFirestoreError(op, collection, documentId, status, body) {
     `[firestore] ${op} failed collection=${collection} doc=${documentId} status=${status} detail=${safeSnippet}`
   );
 }
+var docCache = /* @__PURE__ */ new Map();
+async function getDocCached(collection, docId, ttlMs = 6e4) {
+  const key = `${collection}:${docId}`;
+  const hit = docCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data;
+  try {
+    const data = await getDoc(collection, docId);
+    docCache.set(key, { at: Date.now(), data });
+    return data;
+  } catch (err) {
+    if (hit) {
+      console.error(
+        `[firestore] get ${collection}/${docId} failed, serving cached copy from ${new Date(hit.at).toISOString()}`
+      );
+      return hit.data;
+    }
+    throw err;
+  }
+}
 async function getDoc(collection, docId) {
   const { projectId, firestoreDatabaseId } = getFirestoreConfig();
   const token = await getAccessToken();
@@ -2310,6 +2329,39 @@ function noteListThrottle() {
   listThrottleUntil = Date.now() + waitMs;
   console.error(`[firestore] LIST throttled, backing off ${Math.round(waitMs / 1e3)}s`);
 }
+async function listCollectionAll(collection, pageSize = 100, maxPages = 20) {
+  const out = [];
+  let pageToken = "";
+  for (let page = 0; page < maxPages; page += 1) {
+    if (Date.now() < listThrottleUntil) {
+      throw new FirestoreRequestError("Firestore LIST failed (429)", 429, collection, "*");
+    }
+    const { projectId, firestoreDatabaseId } = getFirestoreConfig();
+    const token = await getAccessToken();
+    const size = Math.min(Math.max(pageSize, 1), 100);
+    const url = `${buildDocumentsBaseUrl(projectId, firestoreDatabaseId)}/${encodeURIComponent(collection)}?pageSize=${size}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+    const res = await fetch(url, { method: "GET", headers: { Authorization: `Bearer ${token}` } });
+    if (res.status === 404) return out;
+    if (res.status === 429) noteListThrottle();
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      logFirestoreError("listCollectionAll", collection, "*", res.status, text);
+      throw new FirestoreRequestError(
+        `Firestore LIST failed (${res.status})`,
+        res.status,
+        collection,
+        "*"
+      );
+    }
+    const json = await res.json();
+    out.push(...(json.documents ?? []).map((d) => decodeDocument(d)));
+    listThrottleStep = 0;
+    listThrottleUntil = 0;
+    pageToken = json.nextPageToken || "";
+    if (!pageToken) break;
+  }
+  return out;
+}
 async function listCollection(collection, pageSize = 50) {
   if (Date.now() < listThrottleUntil) {
     throw new FirestoreRequestError("Firestore LIST failed (429)", 429, collection, "*");
@@ -2340,6 +2392,36 @@ async function listCollection(collection, pageSize = 50) {
   listThrottleStep = 0;
   listThrottleUntil = 0;
   return (json.documents ?? []).map((d) => decodeDocument(d));
+}
+var listCache = /* @__PURE__ */ new Map();
+var listInFlight = /* @__PURE__ */ new Map();
+async function listCollectionCached(collection, pageSize = 50, ttlMs = 6e4) {
+  const key = `${collection}:${pageSize}`;
+  const hit = listCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.data;
+  const pending = listInFlight.get(key);
+  if (pending) return await pending;
+  const task = (async () => {
+    try {
+      const data = await listCollection(collection, pageSize);
+      listCache.set(key, { at: Date.now(), data });
+      listThrottleStep = 0;
+      listThrottleUntil = 0;
+      return data;
+    } catch (err) {
+      if (hit) {
+        console.error(
+          `[firestore] list ${collection} failed, serving cached copy from ${new Date(hit.at).toISOString()}`
+        );
+        return hit.data;
+      }
+      throw err;
+    } finally {
+      listInFlight.delete(key);
+    }
+  })();
+  listInFlight.set(key, task);
+  return await task;
 }
 async function queryCollection(collection, filters, limit = 50) {
   const { projectId, firestoreDatabaseId } = getFirestoreConfig();
@@ -2862,12 +2944,20 @@ function composePost(product) {
   const hashtags = (product.features ?? []).map((tag) => tag.replace(/^#/, "").replace(/\s+/g, "_")).filter(Boolean).slice(0, 5).map((tag) => `#${tag}`);
   return { text: lines.join("\n"), hashtags };
 }
+function hasFirestoreConfig() {
+  return Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()) && getCredentialsStatus() !== "missing";
+}
 async function runCycle(trigger) {
   const at = nowIso();
   const decisionId = `dec_${crypto4.randomBytes(5).toString("hex")}`;
   const steps = [];
   const blockers = [];
-  if (getCredentialsStatus() === "missing") {
+  if (!hasFirestoreConfig()) {
+    const dbMissing = !(process.env.FIRESTORE_DATABASE_ID ?? "").trim();
+    const credsMissing = getCredentialsStatus() === "missing";
+    const missingReasons = [];
+    if (dbMissing) missingReasons.push("FIRESTORE_DATABASE_ID missing");
+    if (credsMissing) missingReasons.push("service account missing");
     const blocked = {
       id: decisionId,
       at,
@@ -2875,11 +2965,10 @@ async function runCycle(trigger) {
       status: "blocked",
       signalId: "",
       signalTopic: "",
-      why: "Firestore credentials are missing on this server, so the engine cannot read or write the shared database.",
-      steps: [{ step: "credentials", status: "failed", detail: "service account missing" }],
-      blockers: ["server credentials missing"]
+      why: dbMissing ? "FIRESTORE_DATABASE_ID is not set on this server, so the engine cannot read or write the shared database." : "Firestore credentials are missing on this server, so the engine cannot read or write the shared database.",
+      steps: [{ step: "credentials", status: "failed", detail: missingReasons.join(", ") }],
+      blockers: dbMissing ? ["FIRESTORE_DATABASE_ID missing"] : ["server credentials missing"]
     };
-    await writeDecision(blocked);
     return blocked;
   }
   const decisions = await listCollection(DECISIONS, 100);
@@ -3097,6 +3186,7 @@ async function writeDecision(decision) {
 var running = false;
 var schedulerStarted = false;
 async function scheduledRun(trigger) {
+  if (!hasFirestoreConfig()) return;
   if (running) return;
   running = true;
   try {
@@ -3109,6 +3199,7 @@ async function scheduledRun(trigger) {
   }
 }
 async function isDue() {
+  if (!hasFirestoreConfig()) return false;
   const state = await getDoc(STATE, STATE_ID).catch(() => null);
   if (!state?.lastRunAt) return true;
   const last = Date.parse(state.lastRunAt);
@@ -3122,6 +3213,12 @@ function startScheduler() {
     console.log("[engine] auto run is off (ENGINE_AUTO=off)");
     return;
   }
+  if (!hasFirestoreConfig()) {
+    console.log(
+      "[engine] scheduler paused: FIRESTORE_DATABASE_ID or Firestore credentials not configured"
+    );
+    return;
+  }
   const every = intervalMinutes() * 60 * 1e3;
   setTimeout(() => {
     void scheduledRun("auto");
@@ -3133,6 +3230,18 @@ function startScheduler() {
 }
 function mountEngine(app2) {
   app2.get("/api/engine/health", async (_req, res) => {
+    if (!hasFirestoreConfig()) {
+      res.status(503).json({
+        ok: false,
+        autoRun: String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off",
+        intervalMinutes: intervalMinutes(),
+        maxDraftsPerDay: maxDraftsPerDay(),
+        credentials: getCredentialsStatus(),
+        databaseIdConfigured: Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()),
+        error: "Firestore not configured (missing FIRESTORE_DATABASE_ID or credentials)"
+      });
+      return;
+    }
     try {
       const state = await getDoc(STATE, STATE_ID).catch(() => null);
       const decisions = await listCollection(DECISIONS, 100).catch(() => []);
@@ -3162,7 +3271,7 @@ function mountEngine(app2) {
         lastDecision: decisions.sort((a, b) => (b.at || "").localeCompare(a.at || ""))[0] ?? null
       });
       const autoRun = String(process.env.ENGINE_AUTO ?? "on").toLowerCase() !== "off";
-      if (autoRun && await isDue()) {
+      if (hasFirestoreConfig() && autoRun && await isDue()) {
         void scheduledRun("auto");
       }
     } catch (err) {
@@ -3696,12 +3805,18 @@ function cataloguePhoto(entry) {
   const images = (entry.images ?? []).map((url) => String(url ?? "").trim());
   return images.find((url) => /^https?:\/\//i.test(url)) ?? "";
 }
+function cataloguePhotos(entry) {
+  const images = (entry.images ?? []).map((url) => String(url ?? "").trim());
+  const http = images.filter((url) => /^https?:\/\//i.test(url));
+  return Array.from(new Set(http)).slice(0, 6);
+}
 function catalogueCandidate(entry) {
   const unit = Math.round(Number(entry.base_price_egp) * 100);
   const sell = Math.round(
     Number(entry.suggested_price_40pct_egp ?? entry.supplier_suggested_price_egp ?? 0) * 100
   );
   const photo = cataloguePhoto(entry);
+  const photos = cataloguePhotos(entry);
   if (!entry.id || !entry.name || !Number.isFinite(unit) || unit <= 0) return null;
   if (!Number.isFinite(sell) || sell <= 0 || !photo) return null;
   const rank = Number(entry.popularity_rank ?? 500) || 500;
@@ -3733,7 +3848,7 @@ function catalogueCandidate(entry) {
     breakevenCpaEGPMinor: 0,
     verdict: "test",
     numbersAreAssumptions: false,
-    supplierImages: [photo],
+    supplierImages: photos.length > 0 ? photos : [photo],
     // Publish from the tag. Keyword inference on the name is only a last-resort fallback for rows
     // that have never been tagged, and it is known to miss items with vague titles.
     merchClass: isMerchClass(entry.family) ? entry.family : classifyMerch(entry.name, String(entry.category ?? "")),
@@ -3793,7 +3908,7 @@ async function publishFromCatalogue(input) {
         `\u0627\u0644\u0633\u0639\u0631 ${formatEGP(priced.sellPriceEGPMinor)}`,
         "\u0627\u0644\u062F\u0641\u0639 \u0643\u0627\u0634 \u0644\u0644\u0645\u0646\u062F\u0648\u0628 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645"
       ].map((line) => shorten2(line, 160)),
-      images: [photo],
+      images: (priced.supplierImages ?? []).filter(Boolean).slice(0, 6).length > 0 ? (priced.supplierImages ?? []).filter(Boolean).slice(0, 6) : [photo],
       imageKind: "supplier_photo",
       coverVerified: true,
       priceEGPMinor: priced.sellPriceEGPMinor,
@@ -4476,11 +4591,15 @@ function companyIntervalMinutes() {
   if (!Number.isFinite(raw)) return 180;
   return Math.min(Math.max(Math.round(raw), 10), 1440);
 }
+function hasFirestoreConfig2() {
+  return Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()) && getCredentialsStatus() !== "missing";
+}
 function companyAutoRun() {
   return String(process.env.COMPANY_AUTO ?? "on").toLowerCase() !== "off";
 }
 var passInFlight = false;
 async function safePass(trigger) {
+  if (trigger === "tick" && !hasFirestoreConfig2()) return null;
   if (passInFlight) return null;
   passInFlight = true;
   try {
@@ -4493,6 +4612,7 @@ async function safePass(trigger) {
   }
 }
 async function isCompanyDue() {
+  if (!hasFirestoreConfig2()) return false;
   let state = null;
   try {
     state = await getDoc(STATE2, STATE_ID2);
@@ -4511,6 +4631,12 @@ async function isCompanyDue() {
 }
 function startCompanyScheduler() {
   if (!companyAutoRun()) return;
+  if (!hasFirestoreConfig2()) {
+    console.log(
+      "[company] scheduler paused: FIRESTORE_DATABASE_ID or Firestore credentials not configured"
+    );
+    return;
+  }
   setTimeout(() => {
     void (async () => {
       if (await isCompanyDue()) await safePass("tick");
@@ -4630,6 +4756,7 @@ async function writeCatalogueEntry(product) {
   if (!listing) return { ok: false, id: "", slug: "", note: "\u0645\u0641\u064A\u0634 \u0635\u0641\u062D\u0629 \u0628\u064A\u0639 \u0628\u0639\u062F" };
   const cover = listing.images[0] ?? "";
   const previews = listing.images.slice(1, 4);
+  const gallery = listing.images.filter(Boolean).slice(0, 6);
   const coverVerified = listing.coverVerified === true;
   if (!cover || !coverVerified && previews.length < 3) {
     return {
@@ -4705,6 +4832,7 @@ async function writeCatalogueEntry(product) {
       format: "\u062A\u0648\u0635\u064A\u0644 \u0644\u0643\u0644 \u0645\u0635\u0631",
       coverImageUrl: cover,
       previewImages: previews,
+      gallery,
       features: listing.bullets,
       deliveryKind: "file",
       downloadPath: "",
@@ -4897,6 +5025,18 @@ async function runSelfTest(probe = false) {
 }
 function mountCompany(app2) {
   app2.get("/api/company/health", async (_req, res) => {
+    if (!hasFirestoreConfig2()) {
+      res.status(503).json({
+        ok: false,
+        company: "MIDAD AI COMPANY",
+        autoRun: companyAutoRun(),
+        intervalMinutes: companyIntervalMinutes(),
+        credentials: getCredentialsStatus(),
+        databaseIdConfigured: Boolean((process.env.FIRESTORE_DATABASE_ID ?? "").trim()),
+        error: "Firestore not configured (missing FIRESTORE_DATABASE_ID or credentials)"
+      });
+      return;
+    }
     try {
       const state = await getDoc(STATE2, STATE_ID2);
       const agents = await listCollection(AGENTS, 50);
@@ -4934,7 +5074,9 @@ function mountCompany(app2) {
         },
         state: state ?? null
       });
-      if (companyAutoRun() && await isCompanyDue()) void safePass("tick");
+      if (hasFirestoreConfig2() && companyAutoRun() && await isCompanyDue()) {
+        void safePass("tick");
+      }
     } catch (err) {
       sendError2(res, err);
     }
@@ -6749,7 +6891,7 @@ async function readSettingsOrDefault() {
     return { ...DEFAULT_PUBLIC_SETTINGS, adminEmails: getOwnerEmails() };
   }
   try {
-    const doc = await getDoc("settings", "public");
+    const doc = await getDocCached("settings", "public", 6e4);
     return doc ? { ...DEFAULT_PUBLIC_SETTINGS, ...doc } : { ...DEFAULT_PUBLIC_SETTINGS };
   } catch {
     return { ...DEFAULT_PUBLIC_SETTINGS };
@@ -6831,7 +6973,7 @@ app.get("/api/editions", async (_req, res) => {
     return;
   }
   try {
-    const all = await listCollection("editions", 100);
+    const all = await listCollectionCached("editions", 100, 3e4);
     const published = all.filter((e) => e.status === "published" && isValidSlug(e.slug)).sort((a, b) => {
       const aFlag = a.flagship || a.slug === FLAGSHIP_SLUG ? 1 : 0;
       const bFlag = b.flagship || b.slug === FLAGSHIP_SLUG ? 1 : 0;
@@ -6857,8 +6999,14 @@ app.get("/api/editions/:slug/cover", async (req, res) => {
     return;
   }
   try {
-    const ed = await getDoc("editions", slug);
-    const cover = ed && ed.status === "published" ? String(ed.coverImageUrl || "") : "";
+    const local = await getDocCached("edition_covers", slug, 864e5).catch(
+      () => null
+    );
+    let cover = String(local?.image || "");
+    if (!cover) {
+      const ed = await getDocCached("editions", slug, 6e4);
+      cover = ed && ed.status === "published" ? String(ed.coverImageUrl || "") : "";
+    }
     if (!cover) {
       res.status(404).json({ error: "No cover for this edition" });
       return;
@@ -6899,6 +7047,173 @@ app.get("/api/editions/:slug", async (req, res) => {
     }
     res.setHeader("Cache-Control", "public, max-age=60, s-maxage=600");
     res.json({ edition: ed });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+var galleryProbeCache = /* @__PURE__ */ new Map();
+var GALLERY_PROBE_TTL = 36e5;
+function galleryImageOrder(url) {
+  const numbered = /-(\d+)\.(?:jpe?g|png|webp)$/i.exec(url);
+  if (numbered) return Number(numbered[1]);
+  if (/-mannequin\./i.test(url)) return 90;
+  return 50;
+}
+async function probeSupplierSeries(cover) {
+  const match = /^https?:\/\/([^/]+)\/media\/products\/(\d{4})\/(\d{2})\/(.+)\.(jpe?g|png|webp)$/i.exec(
+    cover
+  );
+  if (!match) return [];
+  const [, host, year, month, rawStem, ext] = match;
+  const stem = rawStem.replace(/-(?:mannequin|\d+)$/i, "");
+  const base = `https://${host}/media/products/${year}/${month}/${stem}`;
+  const candidates = [1, 2, 3, 4, 5, 6].map((n) => `${base}-${n}.${ext}`);
+  candidates.push(`${base}-mannequin.${ext}`);
+  const hits = [];
+  await Promise.all(
+    candidates.map(async (url) => {
+      try {
+        const probe = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(4e3) });
+        if (probe.ok) hits.push(url);
+      } catch {
+      }
+    })
+  );
+  return hits.sort((a, b) => galleryImageOrder(a) - galleryImageOrder(b));
+}
+var supplierPageCache = /* @__PURE__ */ new Map();
+var SUPPLIER_PAGE_TTL = 6 * 60 * 60 * 1e3;
+function supplierText(html) {
+  return html.replace(/\\u003c/gi, "<").replace(/\\u003e/gi, ">").replace(/\\n/g, "\n").replace(/<script[\s\S]*?<\/script>/gi, "\n").replace(/<style[\s\S]*?<\/style>/gi, "\n").replace(/<[^>]+>/g, "\n").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+}
+async function fetchSupplierPage(url) {
+  if (!/^https?:\/\//i.test(url)) return { images: [], sizeNote: "" };
+  const cached = supplierPageCache.get(url);
+  if (cached && Date.now() - cached.at < SUPPLIER_PAGE_TTL) return cached;
+  const empty = { images: [], sizeNote: "" };
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(8e3),
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; MedadStore/1.0)" }
+    });
+    if (!res.ok) return empty;
+    const html = await res.text();
+    const images = [];
+    for (const match of html.matchAll(/https?:\/\/[^"'\s<>\\]+?\.(?:jpe?g|png|webp)(?:\?[^"'\s<>\\]*)?/gi)) {
+      const candidate = match[0];
+      if (/sprite|logo|icon|favicon|placeholder/i.test(candidate)) continue;
+      if (!/^https?:\/\/(?:msweq\.com|cdn\.shopify\.com)\//i.test(candidate)) continue;
+      if (!images.includes(candidate)) images.push(candidate);
+    }
+    const text = supplierText(html);
+    const lines = text.split(/\n+/).map((line) => line.trim()).filter((line) => line.length > 0 && line.length < 200 && !/https?:\/\//.test(line));
+    const sizingLine = lines.find((line) => /المقاس/.test(line) && /كيلو|كجم|كج|سم/.test(line)) || lines.find((line) => /المقاس/.test(line)) || "";
+    const value = {
+      images: images.slice(0, 8),
+      sizeNote: sizingLine.replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 240)
+    };
+    supplierPageCache.set(url, { at: Date.now(), ...value });
+    return value;
+  } catch {
+    return empty;
+  }
+}
+async function catalogueEntryFor(slug) {
+  const wanted = slug.replace(/^msweq-/i, "").toLowerCase();
+  if (!wanted) return { images: [], sizeNote: "", productUrl: "" };
+  const norm = (value) => String(value ?? "").trim().toLowerCase().replace(/^0+(?=\d)/, "");
+  try {
+    const doc = await getDocCached("company_catalogue", "msweq", 6e5);
+    const entry = (doc?.products ?? []).find((item) => norm(item?.id) === norm(wanted));
+    if (!entry) return { images: [], sizeNote: "", productUrl: "" };
+    const images = (Array.isArray(entry.images) ? entry.images : []).map((url) => String(url ?? "").trim()).filter((url) => /^https?:\/\//i.test(url));
+    return {
+      images,
+      sizeNote: supplierSizeNote(entry),
+      productUrl: String(entry.product_url ?? "").trim()
+    };
+  } catch {
+    return { images: [], sizeNote: "", productUrl: "" };
+  }
+}
+function supplierSizeNote(entry) {
+  const candidates = [
+    entry.size_note,
+    entry.sizeNote,
+    entry.size,
+    entry.sizes_note,
+    entry.description,
+    entry.short_description,
+    entry.details
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const lines = raw.split(/\r?\n/);
+    const hit = lines.find((line) => /كيلو|كجم|كج|مقاس|سم\b/.test(line));
+    const value = (hit || "").trim();
+    if (value) return value.slice(0, 240);
+  }
+  return "";
+}
+async function resolveEditionGallery(ed) {
+  const out = [];
+  const push = (url) => {
+    const value = String(url ?? "").trim();
+    if (!value) return;
+    if (!/^(https?:\/\/|\/api\/)/i.test(value)) return;
+    if (!out.includes(value)) out.push(value);
+  };
+  if (isValidSlug(ed.slug)) push(`/api/editions/${ed.slug}/cover`);
+  (Array.isArray(ed.gallery) ? ed.gallery : []).forEach(push);
+  (Array.isArray(ed.previewImages) ? ed.previewImages : []).forEach(push);
+  const entry = await catalogueEntryFor(ed.slug);
+  if (out.length < 3) entry.images.forEach(push);
+  const cover = String(ed.coverImageUrl || "");
+  if (out.length < 3 && entry.productUrl) {
+    const page = await fetchSupplierPage(entry.productUrl);
+    page.images.forEach(push);
+  }
+  if (out.length < 3 && /^https?:\/\//i.test(cover)) {
+    const cached = galleryProbeCache.get(cover);
+    let probed = [];
+    if (cached && Date.now() - cached.at < GALLERY_PROBE_TTL) {
+      probed = cached.images;
+    } else {
+      probed = await probeSupplierSeries(cover);
+      galleryProbeCache.set(cover, { at: Date.now(), images: probed });
+    }
+    probed.forEach(push);
+  }
+  return out.slice(0, 8);
+}
+app.get("/api/editions/:slug/gallery", async (req, res) => {
+  const slug = String(req.params.slug || "");
+  if (!isValidSlug(slug)) {
+    res.status(400).json({ error: "Invalid edition slug" });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const ed = await getDocCached("editions", slug, 6e4);
+    if (!ed || ed.status !== "published") {
+      res.status(404).json({ error: "Edition not found" });
+      return;
+    }
+    const images = await resolveEditionGallery(ed);
+    const entry = await catalogueEntryFor(slug);
+    let sizeNote = typeof ed.sizeNote === "string" && ed.sizeNote.trim() || entry.sizeNote || "";
+    if (!sizeNote && entry.productUrl) {
+      sizeNote = (await fetchSupplierPage(entry.productUrl)).sizeNote;
+    }
+    res.setHeader("Cache-Control", "public, max-age=600, s-maxage=3600");
+    res.json({
+      images,
+      sizeChart: Array.isArray(ed.sizeChart) ? ed.sizeChart : [],
+      sizeNote
+    });
   } catch (err) {
     handleServerError(res, err);
   }
@@ -7349,7 +7664,7 @@ app.post("/api/assistant", publicRateLimiter, async (req, res) => {
   let orderLookup = null;
   if (getCredentialsStatus() === "service-account") {
     try {
-      const all = await listCollection("editions", 100);
+      const all = await listCollectionCached("editions", 100, 3e4);
       editions = all.filter((e) => e.status === "published" && isValidSlug(e.slug));
     } catch (err) {
       logRouteFail("/api/assistant", 502, err instanceof Error ? err.message : "editions_read");
@@ -7834,7 +8149,7 @@ app.get("/api/studio/products", requireOwner, async (_req, res) => {
     return;
   }
   try {
-    const products = await listCollection("products", 100);
+    const products = await listCollectionAll("products", 100);
     products.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
     res.json({ products });
   } catch (err) {
@@ -8671,7 +8986,7 @@ app.get("/sitemap.xml", async (req, res) => {
   let editionUrls = [];
   if (getCredentialsStatus() === "service-account") {
     try {
-      const all = await listCollection("editions", 200);
+      const all = await listCollectionCached("editions", 200, 6e4);
       editionUrls = all.filter((e) => e.status === "published" && isValidSlug(e.slug)).map((e) => ({
         loc: `${base}/p/${encodeURIComponent(e.slug)}`,
         lastmod: String(e.updatedAt || e.createdAt || (/* @__PURE__ */ new Date()).toISOString()).slice(0, 10)
@@ -8699,7 +9014,8 @@ app.get("/sitemap.xml", async (req, res) => {
   res.send(xml);
 });
 var EDIT_TEMPLATE_BY_SLUG = {
-  "ramadan-planner-1448": "ramadan"
+  "ramadan-planner-1448": "ramadan",
+  "home-budget-planner-2027": "budget2027"
 };
 var EDIT_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function newEditCode() {
@@ -8720,6 +9036,9 @@ async function start() {
     const distDir = path3.resolve(process.cwd(), "dist");
     app.use(
       express.static(distDir, {
+        // The shell must go through the handler below so every page, home included, gets a
+        // canonical link, an og:image and its own title instead of the raw index.html.
+        index: false,
         setHeaders: (res, filePath) => {
           const name = path3.basename(filePath);
           if (name === "sw.js" || name.endsWith(".webmanifest")) {
@@ -8742,8 +9061,8 @@ async function start() {
     app.get("*", async (req, res) => {
       const base = getCanonicalBaseUrl(req);
       const reqPath = req.path || "/";
-      let title = "\u0645\u062F\u0627\u062F | MIDAD \u2014 \u0645\u062A\u062C\u0631 \u0645\u0644\u0627\u0628\u0633 \u0648\u0625\u0635\u062F\u0627\u0631\u0627\u062A \u0631\u0642\u0645\u064A\u0629 \u0641\u064A \u0645\u0635\u0631";
-      let description = "\u0645\u062A\u062C\u0631 \u0645\u062F\u0627\u062F \u2014 \u0642\u0645\u0635\u0627\u0646 \u0646\u0648\u0645 \u0648\u0628\u064A\u062C\u0627\u0645\u0627\u062A \u0648\u0623\u0637\u0642\u0645 \u0631\u062C\u0627\u0644\u064A\u0629 \u0628\u0623\u0633\u0639\u0627\u0631 \u0648\u0627\u0636\u062D\u0629 \u0645\u0639 \u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645\u060C \u0648\u0625\u0635\u062F\u0627\u0631\u0627\u062A \u0631\u0642\u0645\u064A\u0629 \u062C\u0627\u0647\u0632\u0629 \u0644\u0644\u062A\u062D\u0645\u064A\u0644 \u0627\u0644\u0641\u0648\u0631\u064A \u0628\u0639\u062F \u0627\u0639\u062A\u0645\u0627\u062F \u0627\u0644\u062F\u0641\u0639.";
+      let title = "\u0645\u062F\u0627\u062F | MIDAD \u2014 \u0645\u062A\u062C\u0631 \u0645\u0644\u0627\u0628\u0633 \u0623\u0648\u0646\u0644\u0627\u064A\u0646 \u0641\u064A \u0645\u0635\u0631";
+      let description = "\u0645\u062A\u062C\u0631 \u0645\u062F\u0627\u062F \u2014 \u0642\u0645\u0635\u0627\u0646 \u0646\u0648\u0645 \u0648\u0628\u064A\u062C\u0627\u0645\u0627\u062A \u0648\u0623\u0637\u0642\u0645 \u0631\u062C\u0627\u0644\u064A\u0629 \u0628\u0623\u0633\u0639\u0627\u0631 \u0648\u0627\u0636\u062D\u0629 \u0645\u0639 \u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645.";
       let ogImage = `${base}/images/hero-midad.jpg`;
       let jsonLd = "";
       if (reqPath === "/products") {
@@ -8771,8 +9090,9 @@ async function start() {
         const m = reqPath.match(/^\/p\/([^/]+)$/);
         if (m && isValidSlug(decodeURIComponent(m[1])) && getCredentialsStatus() === "service-account") {
           const slug = decodeURIComponent(m[1]);
+          ogImage = `${base}/api/editions/${encodeURIComponent(slug)}/cover`;
           try {
-            const ed = await getDoc("editions", slug);
+            const ed = await getDocCached("editions", slug, 6e4);
             if (ed && ed.status === "published") {
               title = `${ed.title} \u2014 \u0645\u062F\u0627\u062F | MIDAD`;
               description = (ed.subtitle || ed.description || description).slice(0, 160);
