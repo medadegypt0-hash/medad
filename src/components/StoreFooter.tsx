@@ -13,8 +13,13 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
     settings.whatsappNumber,
     ar ? "مرحباً مداد، أحتاج مساعدة." : "Hello MIDAD, I need help."
   );
+  // A real support address or nothing: the footer never advertises a missing email.
+  const supportEmail = String(settings.supportEmail || "").trim();
 
-  const cols = [
+  const cols: Array<{
+    title: string;
+    links: Array<{ label: string; path?: string; href?: string }>;
+  }> = [
     {
       title: ar ? "الأقسام" : "Catalog",
       links: [
@@ -45,12 +50,9 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
       title: ar ? "التواصل والدعم" : "Contact & Support",
       links: [
         { label: ar ? "مركز الدعم" : "Support Center", path: "/support" },
-        {
-          label:
-            settings.supportEmail ||
-            (ar ? "البريد غير مضاف بعد" : "Email not set yet"),
-          path: "/support",
-        },
+        ...(supportEmail
+          ? [{ label: supportEmail, href: `mailto:${supportEmail}` }]
+          : []),
       ],
     },
   ];
@@ -70,13 +72,22 @@ export function StoreFooter({ lang, settings, onNavigate }: StoreFooterProps) {
               <ul className="space-y-1.5">
                 {col.links.map((link) => (
                   <li key={link.label}>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(link.path)}
-                      className="min-h-[36px] cursor-pointer text-start text-[13px] text-[#C9C3B6] transition-colors hover:text-[#F2EDE3]"
-                    >
-                      {link.label}
-                    </button>
+                    {link.href ? (
+                      <a
+                        href={link.href}
+                        className="flex min-h-[36px] items-center break-all text-start text-[13px] text-[#C9C3B6] transition-colors hover:text-[#F2EDE3]"
+                      >
+                        {link.label}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(link.path || "/")}
+                        className="min-h-[36px] cursor-pointer text-start text-[13px] text-[#C9C3B6] transition-colors hover:text-[#F2EDE3]"
+                      >
+                        {link.label}
+                      </button>
+                    )}
                   </li>
                 ))}
                 {col.title === (ar ? "التواصل والدعم" : "Contact & Support") && waHref && (
