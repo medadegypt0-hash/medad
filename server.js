@@ -4775,7 +4775,7 @@ async function writeCatalogueEntry(product) {
     type: "digital",
     title: listing.title,
     titleEn: listing.title,
-    subtitle: `\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629 \xB7 ${formatEGP(listing.priceEGPMinor)}`,
+    subtitle: "\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629",
     description: listing.description,
     descriptionEn: listing.description,
     language: "ar",
@@ -4824,7 +4824,7 @@ async function writeCatalogueEntry(product) {
       type: "digital",
       title: listing.title,
       titleEn: listing.title,
-      subtitle: `\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629 \xB7 ${formatEGP(listing.priceEGPMinor)}`,
+      subtitle: "\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629",
       description: listing.description,
       priceEGPMinor: listing.priceEGPMinor,
       priceUSDMinor: 0,
@@ -7081,6 +7081,28 @@ async function probeSupplierSeries(cover) {
   );
   return hits.sort((a, b) => galleryImageOrder(a) - galleryImageOrder(b));
 }
+var storefrontIndex = { at: 0, map: /* @__PURE__ */ new Map() };
+async function storefrontUrlFor(id) {
+  const base = "https://volt-storee.myeasyorders.com";
+  if (Date.now() - storefrontIndex.at > 12 * 60 * 60 * 1e3) {
+    try {
+      const res = await fetch(`${base}/sitemap.xml`, { signal: AbortSignal.timeout(8e3) });
+      if (res.ok) {
+        const xml = await res.text();
+        const map = /* @__PURE__ */ new Map();
+        for (const match of xml.matchAll(/https:\/\/[^\s<>"]+\/products\/[A-Za-z0-9-]+/g)) {
+          const url = match[0];
+          const numbered = /\/products\/(\d+)-/.exec(url);
+          if (numbered) map.set(numbered[1].replace(/^0+(?=\d)/, ""), url);
+        }
+        storefrontIndex.map = map;
+        storefrontIndex.at = Date.now();
+      }
+    } catch {
+    }
+  }
+  return storefrontIndex.map.get(id.replace(/^0+(?=\d)/, "")) || "";
+}
 var supplierPageCache = /* @__PURE__ */ new Map();
 var SUPPLIER_PAGE_TTL = 6 * 60 * 60 * 1e3;
 function supplierText(html) {
@@ -7102,7 +7124,8 @@ async function fetchSupplierPage(url) {
     for (const match of html.matchAll(/https?:\/\/[^"'\s<>\\]+?\.(?:jpe?g|png|webp)(?:\?[^"'\s<>\\]*)?/gi)) {
       const candidate = match[0];
       if (/sprite|logo|icon|favicon|placeholder/i.test(candidate)) continue;
-      if (!/^https?:\/\/(?:msweq\.com|cdn\.shopify\.com)\//i.test(candidate)) continue;
+      const isProductPhoto = /^https?:\/\/msweq\.com\/media\/products\//i.test(candidate) || /^https?:\/\/cdn\.shopify\.com\//i.test(candidate);
+      if (!isProductPhoto) continue;
       if (!images.includes(candidate)) images.push(candidate);
     }
     const text = supplierText(html);
@@ -7207,6 +7230,10 @@ app.get("/api/editions/:slug/gallery", async (req, res) => {
     let sizeNote = typeof ed.sizeNote === "string" && ed.sizeNote.trim() || entry.sizeNote || "";
     if (!sizeNote && entry.productUrl) {
       sizeNote = (await fetchSupplierPage(entry.productUrl)).sizeNote;
+    }
+    if (!sizeNote) {
+      const storefront = await storefrontUrlFor(slug.replace(/^msweq-/i, ""));
+      if (storefront) sizeNote = (await fetchSupplierPage(storefront)).sizeNote;
     }
     res.setHeader("Cache-Control", "public, max-age=600, s-maxage=3600");
     res.json({
