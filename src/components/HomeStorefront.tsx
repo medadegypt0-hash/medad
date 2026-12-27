@@ -13,7 +13,7 @@ import {
   Sparkles,
   Zap,
 } from "lucide-react";
-import { formatMinor } from "../shared/money";
+import { formatMinor, stripPriceTail } from "../shared/money";
 import { isPhysicalItem, type Edition, type PublicSettings } from "../shared/types";
 import {
   STORE_CATEGORIES,
@@ -219,7 +219,7 @@ export function HomeStorefront({
                 {ar ? flagshipEdition.title : flagshipEdition.titleEn || flagshipEdition.title}
               </h2>
               <p className="mt-3 text-[14px] leading-[1.85] text-[#C9C3B6]">
-                {flagshipEdition.subtitle || flagshipEdition.description}
+                {stripPriceTail(flagshipEdition.subtitle || "") || flagshipEdition.description}
               </p>
               <div className="mt-5 flex flex-wrap items-center gap-4">
                 <span className="tabular-nums text-[24px] font-bold text-[#D4AF37]">
