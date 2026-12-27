@@ -1,4 +1,4 @@
-import type { Edition, Order, OrderStatus, OrderTimelineEntry, Product, ProductStatus, PublicSettings } from "../shared/types";
+import type { Edition, Order, OrderStatus, OrderTimelineEntry, Product, ProductStatus, PublicSettings, SizeChartRow } from "../shared/types";
 import type { PublicFirebaseConfig } from "./firebase";
 
 export interface HealthResponse {
@@ -261,6 +261,24 @@ export async function apiGetPublicEdition(slug: string): Promise<Edition | null>
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as { edition: Edition };
   return data.edition;
+}
+
+export interface EditionGalleryResponse {
+  images: string[];
+  sizeChart: SizeChartRow[];
+  sizeNote: string;
+}
+
+/** Every real supplier photo for one product, plus the supplier's own sizing data. */
+export async function apiGetEditionGallery(slug: string): Promise<EditionGalleryResponse> {
+  const res = await fetchWithTimeout(`/api/editions/${encodeURIComponent(slug)}/gallery`, {}, 20_000);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as Partial<EditionGalleryResponse>;
+  return {
+    images: Array.isArray(data.images) ? data.images.filter((url) => typeof url === "string") : [],
+    sizeChart: Array.isArray(data.sizeChart) ? data.sizeChart : [],
+    sizeNote: typeof data.sizeNote === "string" ? data.sizeNote : "",
+  };
 }
 
 export interface OrderStatusResponse {
