@@ -407,6 +407,7 @@ export default function App() {
           failed={bootFailed}
           errorMessage={bootError || undefined}
           onRetry={boot}
+          variant={path === "/products" ? "catalog" : "default"}
         />
       ) : isStudioRoute ? (
         <AuthGate
