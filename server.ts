@@ -333,6 +333,227 @@ app.get("/api/editions/:slug", async (req: Request, res: Response) => {
   }
 });
 
+// Every real photo the supplier has for one product, plus the supplier's own sizing sentence.
+// The edition document carries the cover (and, for digital items, previews); the rest comes
+// from the imported supplier catalogue, and as a last resort from the supplier's own image
+// series beside the cover. Nothing is generated here: every URL is a supplier photo.
+const galleryProbeCache = new Map<string, { at: number; images: string[] }>();
+const GALLERY_PROBE_TTL = 3_600_000;
+
+function galleryImageOrder(url: string): number {
+  const numbered = /-(\d+)\.(?:jpe?g|png|webp)$/i.exec(url);
+  if (numbered) return Number(numbered[1]);
+  if (/-mannequin\./i.test(url)) return 90;
+  return 50;
+}
+
+async function probeSupplierSeries(cover: string): Promise<string[]> {
+  const match = /^https?:\/\/([^/]+)\/media\/products\/(\d{4})\/(\d{2})\/(.+)\.(jpe?g|png|webp)$/i.exec(
+    cover
+  );
+  if (!match) return [];
+  const [, host, year, month, rawStem, ext] = match;
+  const stem = rawStem.replace(/-(?:mannequin|\d+)$/i, "");
+  const base = `https://${host}/media/products/${year}/${month}/${stem}`;
+  const candidates = [1, 2, 3, 4, 5, 6].map((n) => `${base}-${n}.${ext}`);
+  candidates.push(`${base}-mannequin.${ext}`);
+  const hits: string[] = [];
+  await Promise.all(
+    candidates.map(async (url) => {
+      try {
+        const probe = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(4000) });
+        if (probe.ok) hits.push(url);
+      } catch {
+        // A missing or slow photo simply is not part of the gallery.
+      }
+    })
+  );
+  return hits.sort((a, b) => galleryImageOrder(a) - galleryImageOrder(b));
+}
+
+const supplierPageCache = new Map<
+  string,
+  { at: number; images: string[]; sizeNote: string }
+>();
+const SUPPLIER_PAGE_TTL = 6 * 60 * 60 * 1000;
+
+function supplierText(html: string): string {
+  return html
+    .replace(/\\u003c/gi, "<")
+    .replace(/\\u003e/gi, ">")
+    .replace(/\\n/g, "\n")
+    .replace(/<script[\s\S]*?<\/script>/gi, "\n")
+    .replace(/<style[\s\S]*?<\/style>/gi, "\n")
+    .replace(/<[^>]+>/g, "\n")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+// The supplier's own product page carries every photo and the sizing sentence in words.
+// Only what that page actually says is used; nothing here is inferred.
+async function fetchSupplierPage(
+  url: string
+): Promise<{ images: string[]; sizeNote: string }> {
+  if (!/^https?:\/\//i.test(url)) return { images: [], sizeNote: "" };
+  const cached = supplierPageCache.get(url);
+  if (cached && Date.now() - cached.at < SUPPLIER_PAGE_TTL) return cached;
+  const empty = { images: [], sizeNote: "" };
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(8000),
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; MedadStore/1.0)" },
+    });
+    if (!res.ok) return empty;
+    const html = await res.text();
+    const images: string[] = [];
+    for (const match of html.matchAll(/https?:\/\/[^"'\s<>\\]+?\.(?:jpe?g|png|webp)(?:\?[^"'\s<>\\]*)?/gi)) {
+      const candidate = match[0];
+      if (/sprite|logo|icon|favicon|placeholder/i.test(candidate)) continue;
+      // Only the supplier's own product photos: the storefront's own chrome (logos, banners,
+      // badges) is not a photo of this product.
+      if (!/^https?:\/\/(?:msweq\.com|cdn\.shopify\.com)\//i.test(candidate)) continue;
+      if (!images.includes(candidate)) images.push(candidate);
+    }
+    const text = supplierText(html);
+    const lines = text
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && line.length < 200 && !/https?:\/\//.test(line));
+    const sizingLine =
+      lines.find((line) => /المقاس/.test(line) && /كيلو|كجم|كج|سم/.test(line)) ||
+      lines.find((line) => /المقاس/.test(line)) ||
+      "";
+    const value = {
+      images: images.slice(0, 8),
+      sizeNote: sizingLine.replace(/^[^\p{L}\p{N}]+/u, "").slice(0, 240),
+    };
+    supplierPageCache.set(url, { at: Date.now(), ...value });
+    return value;
+  } catch {
+    return empty;
+  }
+}
+
+async function catalogueEntryFor(
+  slug: string
+): Promise<{ images: string[]; sizeNote: string; productUrl: string }> {
+  const wanted = slug.replace(/^msweq-/i, "").toLowerCase();
+  if (!wanted) return { images: [], sizeNote: "", productUrl: "" };
+  const norm = (value: unknown) =>
+    String(value ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/^0+(?=\d)/, "");
+  try {
+    const doc = await getDocCached<{
+      products?: Array<Record<string, unknown> & { id?: unknown; images?: unknown }>;
+    }>("company_catalogue", "msweq", 600_000);
+    const entry = (doc?.products ?? []).find((item) => norm(item?.id) === norm(wanted));
+    if (!entry) return { images: [], sizeNote: "", productUrl: "" };
+    const images = (Array.isArray(entry.images) ? entry.images : [])
+      .map((url) => String(url ?? "").trim())
+      .filter((url) => /^https?:\/\//i.test(url));
+    return {
+      images,
+      sizeNote: supplierSizeNote(entry),
+      productUrl: String(entry.product_url ?? "").trim(),
+    };
+  } catch {
+    return { images: [], sizeNote: "", productUrl: "" };
+  }
+}
+
+// The supplier states sizing in words, not in a centimetre chart ("بيج سايز، بيلبس من ٧٥ لـ١٢٠ كيلو").
+// That sentence is the real sizing data, so it is shown as it is and never translated into numbers.
+function supplierSizeNote(entry: Record<string, unknown>): string {
+  const candidates = [
+    entry.size_note,
+    entry.sizeNote,
+    entry.size,
+    entry.sizes_note,
+    entry.description,
+    entry.short_description,
+    entry.details,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const lines = raw.split(/\r?\n/);
+    const hit = lines.find((line) => /كيلو|كجم|كج|مقاس|سم\b/.test(line));
+    const value = (hit || "").trim();
+    if (value) return value.slice(0, 240);
+  }
+  return "";
+}
+
+async function resolveEditionGallery(ed: Edition): Promise<string[]> {
+  const out: string[] = [];
+  const push = (url: unknown) => {
+    const value = String(url ?? "").trim();
+    if (!value) return;
+    if (!/^(https?:\/\/|\/api\/)/i.test(value)) return;
+    if (!out.includes(value)) out.push(value);
+  };
+  // The store's own copy of the cover first, so the main photo never depends on the supplier.
+  if (isValidSlug(ed.slug)) push(`/api/editions/${ed.slug}/cover`);
+  (Array.isArray(ed.gallery) ? ed.gallery : []).forEach(push);
+  (Array.isArray(ed.previewImages) ? ed.previewImages : []).forEach(push);
+  const entry = await catalogueEntryFor(ed.slug);
+  if (out.length < 3) entry.images.forEach(push);
+  const cover = String(ed.coverImageUrl || "");
+  if (out.length < 3 && entry.productUrl) {
+    const page = await fetchSupplierPage(entry.productUrl);
+    page.images.forEach(push);
+  }
+  if (out.length < 3 && /^https?:\/\//i.test(cover)) {
+    const cached = galleryProbeCache.get(cover);
+    let probed: string[] = [];
+    if (cached && Date.now() - cached.at < GALLERY_PROBE_TTL) {
+      probed = cached.images;
+    } else {
+      probed = await probeSupplierSeries(cover);
+      galleryProbeCache.set(cover, { at: Date.now(), images: probed });
+    }
+    probed.forEach(push);
+  }
+  return out.slice(0, 8);
+}
+
+app.get("/api/editions/:slug/gallery", async (req: Request, res: Response) => {
+  const slug = String(req.params.slug || "");
+  if (!isValidSlug(slug)) {
+    res.status(400).json({ error: "Invalid edition slug" });
+    return;
+  }
+  if (getCredentialsStatus() === "missing") {
+    res.status(503).json({ error: "server credentials missing" });
+    return;
+  }
+  try {
+    const ed = await getDocCached<Edition>("editions", slug, 60_000);
+    if (!ed || ed.status !== "published") {
+      res.status(404).json({ error: "Edition not found" });
+      return;
+    }
+    const images = await resolveEditionGallery(ed);
+    const entry = await catalogueEntryFor(slug);
+    let sizeNote =
+      (typeof ed.sizeNote === "string" && ed.sizeNote.trim()) || entry.sizeNote || "";
+    if (!sizeNote && entry.productUrl) {
+      sizeNote = (await fetchSupplierPage(entry.productUrl)).sizeNote;
+    }
+    res.setHeader("Cache-Control", "public, max-age=600, s-maxage=3600");
+    res.json({
+      images,
+      sizeChart: Array.isArray(ed.sizeChart) ? ed.sizeChart : [],
+      sizeNote,
+    });
+  } catch (err) {
+    handleServerError(res, err);
+  }
+});
+
 // Rate-limited public routes helper
 function logRouteFail(route: string, status: number, reason: string): void {
   console.error(`[api] route=${route} status=${status} reason=${reason.slice(0, 180)}`);
