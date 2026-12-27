@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileCheck2,
   Headphones,
   MessageCircle,
   RefreshCcw,
+  Ruler,
   ShieldCheck,
   X,
   Zap,
 } from "lucide-react";
 import { formatMinor } from "../shared/money";
 import { shippingSummaryAr } from "../shared/shipping";
+import { arabicDigits, deliveryWindow } from "../shared/delivery";
 import {
   CLOTHING_SIZES,
   PRODUCT_TYPE_META,
@@ -20,10 +23,10 @@ import {
   isPhysicalItem,
   type Edition,
   type PublicSettings,
+  type SizeChartRow,
 } from "../shared/types";
-import { ColdStartLoader } from "./ColdStartLoader";
 import { readPublicEditionFromFirestore } from "../lib/clientFirestore";
-import { apiGetPublicEdition } from "../lib/api";
+import { apiGetEditionGallery, apiGetPublicEdition } from "../lib/api";
 import type { PublicFirebaseConfig } from "../lib/firebase";
 
 interface EditionPageProps {
@@ -65,6 +68,50 @@ function renderEditionPrice(
   );
 }
 
+// The product page paints its shape immediately: a buyer never looks at an empty card while
+// the edition and its photos travel over the network.
+function EditionSkeleton({ ar }: { ar: boolean }) {
+  return (
+    <main className="w-full bg-[#070A12] pb-24 md:pb-8" aria-busy="true" aria-live="polite">
+      <div className="mx-auto max-w-[1200px] px-4 pt-6 sm:px-5">
+        <div className="mb-6 flex items-center gap-2">
+          <div className="midad-skeleton h-3 w-16 rounded-[6px]" />
+          <div className="midad-skeleton h-3 w-3 rounded-[6px]" />
+          <div className="midad-skeleton h-3 w-24 rounded-[6px]" />
+          <div className="midad-skeleton h-3 w-3 rounded-[6px]" />
+          <div className="midad-skeleton h-3 w-32 rounded-[6px]" />
+        </div>
+        <section className="grid items-start gap-8 md:grid-cols-12 md:gap-12">
+          <div className="md:col-span-5">
+            <div className="midad-skeleton aspect-[4/5] w-full rounded-[14px]" />
+            <div className="mt-3 flex gap-2">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="midad-skeleton h-[74px] w-[58px] rounded-[8px]" />
+              ))}
+            </div>
+          </div>
+          <div className="md:col-span-7">
+            <div className="midad-skeleton h-6 w-40 rounded-[999px]" />
+            <div className="midad-skeleton mt-4 h-8 w-[92%] rounded-[10px]" />
+            <div className="midad-skeleton mt-2 h-8 w-[68%] rounded-[10px]" />
+            <div className="midad-skeleton mt-5 h-7 w-32 rounded-[10px]" />
+            <div className="midad-skeleton mt-3 h-4 w-60 rounded-[8px]" />
+            <div className="mt-5 flex flex-wrap gap-2">
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="midad-skeleton h-[44px] w-[56px] rounded-[10px]" />
+              ))}
+            </div>
+            <div className="midad-skeleton mt-6 h-4 w-full rounded-[8px]" />
+            <div className="midad-skeleton mt-2 h-4 w-[88%] rounded-[8px]" />
+            <div className="midad-skeleton mt-7 h-12 w-40 rounded-[999px]" />
+          </div>
+        </section>
+        <span className="sr-only">{ar ? "جارٍ تحميل المنتج" : "Loading product"}</span>
+      </div>
+    </main>
+  );
+}
+
 export function EditionPage({
   lang,
   slug,
@@ -82,6 +129,11 @@ export function EditionPage({
   const [sizeErr, setSizeErr] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [showStickyBar, setShowStickyBar] = useState(false);
+  const [gallery, setGallery] = useState<string[]>([]);
+  const [activeImage, setActiveImage] = useState(0);
+  const [sizeGuideOpen, setSizeGuideOpen] = useState(true);
+  const [sizeChart, setSizeChart] = useState<SizeChartRow[]>([]);
+  const [sizeNote, setSizeNote] = useState("");
   const heroRef = useRef<HTMLDivElement>(null);
   const previewSectionRef = useRef<HTMLElement>(null);
   const touchStartX = useRef<number | null>(null);
@@ -92,6 +144,8 @@ export function EditionPage({
     setNotFound(false);
     setSelectedSize("");
     setSizeErr(null);
+    setActiveImage(0);
+    setSizeGuideOpen(true);
 
     (async () => {
       let found = await readPublicEditionFromFirestore(firebaseCfg, slug);
@@ -134,6 +188,36 @@ export function EditionPage({
   const availableSizes =
     edition?.sizes && edition.sizes.length > 0 ? edition.sizes : CLOTHING_SIZES;
 
+  // Every photo the supplier has for this product, plus the supplier's own sizing data.
+  // The edition document only carries the cover, so the gallery comes from the server.
+  useEffect(() => {
+    if (!edition || !isPhysicalItem(edition)) return;
+    let active = true;
+    const fallback = [edition.coverImageUrl, ...(edition.previewImages ?? [])].filter(
+      (url): url is string => Boolean(url)
+    );
+    setGallery(fallback);
+    apiGetEditionGallery(edition.slug)
+      .then((data) => {
+        if (!active) return;
+        if (data.images.length > 0) setGallery(data.images);
+        setSizeChart(data.sizeChart ?? []);
+        setSizeNote(data.sizeNote || "");
+      })
+      .catch(() => {
+        if (!active) return;
+        setSizeChart([]);
+        setSizeNote("");
+      });
+    return () => {
+      active = false;
+    };
+  }, [edition]);
+
+  const delivery = deliveryWindow();
+  const galleryImages = gallery.length > 0 ? gallery : [];
+  const heroImage = galleryImages[Math.min(activeImage, Math.max(galleryImages.length - 1, 0))] || "";
+
   useEffect(() => {
     if (lightboxIdx === null || previews.length === 0) return;
     const prevOverflow = document.body.style.overflow;
@@ -169,7 +253,7 @@ export function EditionPage({
     onNavigate(`/p/${edition.slug}/buy${qs}`);
   };
 
-  if (loading) return <ColdStartLoader lang={lang} />;
+  if (loading) return <EditionSkeleton ar={ar} />;
 
   if (notFound || !edition) {
     return (
@@ -251,21 +335,52 @@ export function EditionPage({
         <section ref={heroRef} className="grid items-start gap-8 md:grid-cols-12 md:gap-12">
           <div className="md:col-span-5">
             <div
-              className="overflow-hidden rounded-[14px] border border-[rgba(212,175,55,0.45)] bg-[#0F1420]"
+              className="relative overflow-hidden rounded-[14px] border border-[rgba(212,175,55,0.45)] bg-[#0F1420]"
               style={{
                 boxShadow: "0 0 42px rgba(212,175,55,0.12), 0 30px 60px rgba(7,10,18,0.65)",
               }}
             >
-              <img
-                src={
-                  edition.coverImageUrl ||
-                  (isPhysicalEdition ? "/images/cat-daywear.jpg" : "/images/cat-digital.jpg")
-                }
-                alt={edition.title}
-                referrerPolicy="no-referrer"
-                className="aspect-[4/5] w-full object-cover"
-              />
+              {heroImage ? (
+                <img
+                  src={heroImage}
+                  alt={edition.title}
+                  referrerPolicy="no-referrer"
+                  className="aspect-[4/5] w-full bg-[#131A28] object-cover"
+                />
+              ) : (
+                <div className="midad-skeleton aspect-[4/5] w-full" />
+              )}
             </div>
+
+            {galleryImages.length > 1 && (
+              <div
+                className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1"
+                data-testid="product-gallery-thumbs"
+              >
+                {galleryImages.map((src, idx) => (
+                  <button
+                    key={`${src}-${idx}`}
+                    type="button"
+                    onClick={() => setActiveImage(idx)}
+                    aria-label={ar ? `صورة ${idx + 1}` : `Photo ${idx + 1}`}
+                    aria-current={idx === activeImage}
+                    className={`h-[74px] w-[58px] shrink-0 cursor-pointer overflow-hidden rounded-[8px] border bg-[#131A28] transition-opacity ${
+                      idx === activeImage
+                        ? "border-[#D4AF37] opacity-100"
+                        : "border-[rgba(212,175,55,0.22)] opacity-75 hover:opacity-100"
+                    }`}
+                  >
+                    <img
+                      src={src}
+                      alt=""
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col justify-center md:col-span-7">
@@ -288,6 +403,15 @@ export function EditionPage({
             )}
 
             <div className="mt-5">{renderEditionPrice(edition, settings, "text-[26px]")}</div>
+
+            {isPhysicalEdition && (
+              <p
+                className="mt-2 text-[12px] leading-[1.7] text-[#C9C3B6] tabular-nums"
+                data-testid="delivery-window"
+              >
+                {ar ? delivery.ar : delivery.en}
+              </p>
+            )}
 
             {/* Required size selector for clothing */}
             {isPhysicalEdition && (
@@ -320,6 +444,104 @@ export function EditionPage({
                 {sizeErr && (
                   <p className="mt-2 text-[12px] text-[#E8C766]">{sizeErr}</p>
                 )}
+
+                {/* Size guide: real supplier measurements only, opened inline. */}
+                <div className="mt-3">
+                  <button
+                    type="button"
+                    onClick={() => setSizeGuideOpen((v) => !v)}
+                    aria-expanded={sizeGuideOpen}
+                    aria-controls="size-guide-panel"
+                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-[10px] border border-[rgba(212,175,55,0.28)] bg-[#0F1420] px-3.5 font-ui text-[12px] text-[#D4AF37] transition-colors hover:border-[#D4AF37]"
+                  >
+                    <Ruler className="h-4 w-4" />
+                    <span>{ar ? "دليل المقاسات" : "Size guide"}</span>
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${sizeGuideOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
+
+                  {sizeGuideOpen && (
+                    <div
+                      id="size-guide-panel"
+                      data-testid="size-guide"
+                      className="mt-3 rounded-[12px] border border-[rgba(212,175,55,0.22)] bg-[#0F1420] p-4"
+                    >
+                      {sizeChart.length > 0 ? (
+                        <>
+                          <div className="overflow-x-auto">
+                            <table className="w-full min-w-[320px] text-[12px] text-[#F2EDE3] tabular-nums">
+                              <thead>
+                                <tr className="text-[#8A93A5]">
+                                  <th className="py-1.5 text-start font-ui">{ar ? "المقاس" : "Size"}</th>
+                                  <th className="py-1.5 text-start font-ui">{ar ? "الصدر" : "Bust"}</th>
+                                  <th className="py-1.5 text-start font-ui">{ar ? "الوسط" : "Waist"}</th>
+                                  <th className="py-1.5 text-start font-ui">{ar ? "الأرداف" : "Hips"}</th>
+                                  <th className="py-1.5 text-start font-ui">{ar ? "الطول" : "Length"}</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {sizeChart.map((row) => (
+                                  <tr key={row.size} className="border-t border-[rgba(255,255,255,0.06)]">
+                                    <td className="py-1.5">{row.size}</td>
+                                    <td className="py-1.5">{row.bust ?? "—"}</td>
+                                    <td className="py-1.5">{row.waist ?? "—"}</td>
+                                    <td className="py-1.5">{row.hips ?? "—"}</td>
+                                    <td className="py-1.5">{row.length ?? "—"}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                          <p className="mt-3 text-[11px] leading-[1.7] text-[#8A93A5]">
+                            {ar
+                              ? "كل القياسات بالسنتيمتر، من قياسات المورد."
+                              : "All measurements in centimetres, from the supplier."}
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <dl className="space-y-2.5 text-[13px]">
+                            <div className="flex items-start justify-between gap-4">
+                              <dt className="text-[#8A93A5]">
+                                {ar ? "المقاسات المتاحة" : "Available sizes"}
+                              </dt>
+                              <dd className="text-end text-[#F2EDE3]">
+                                {availableSizes.join(" · ")}
+                              </dd>
+                            </div>
+                            {sizeNote && (
+                              <div className="flex items-start justify-between gap-4">
+                                <dt className="text-[#8A93A5]">
+                                  {ar ? "المقاس بيغطي" : "Fits"}
+                                </dt>
+                                <dd className="text-end text-[#F2EDE3]">
+                                  {ar ? arabicDigits(sizeNote) : sizeNote}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                          <p className="mt-3 text-[12px] leading-[1.8] text-[#C9C3B6]">
+                            {ar
+                              ? "بنتصل بيك على رقمك لتأكيد المقاس قبل الشحن، ولو المقاس مش مناسب بنستبدله."
+                              : "We call you to confirm the size before dispatch, and a wrong size is exchanged."}
+                          </p>
+                          {waHref && (
+                            <a
+                              href={waHref}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-3 inline-flex min-h-[40px] items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.3)] bg-[#0F1420] px-4 font-ui text-[12px] text-[#D4AF37] hover:border-[#D4AF37]"
+                            >
+                              <MessageCircle className="h-4 w-4" />
+                              <span>{ar ? "اسأل عن المقاس" : "Ask about sizing"}</span>
+                            </a>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
