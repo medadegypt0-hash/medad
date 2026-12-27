@@ -6,6 +6,8 @@ interface ColdStartLoaderProps {
   onRetry?: () => void;
   failed?: boolean;
   errorMessage?: string;
+  /** Which page shape to hold open while the data arrives. */
+  variant?: "default" | "catalog";
 }
 
 export function ColdStartLoader({
@@ -13,6 +15,7 @@ export function ColdStartLoader({
   onRetry,
   failed = false,
   errorMessage,
+  variant = "default",
 }: ColdStartLoaderProps) {
   const [elapsed, setElapsed] = useState(0);
 
@@ -22,13 +25,42 @@ export function ColdStartLoader({
     return () => window.clearInterval(t);
   }, [failed]);
 
-  // Delay showing the loader by 2s so fast loads feel instant.
-  if (elapsed < 2 && !failed) {
-    return null;
-  }
-
   const showWakeup = elapsed >= 8 && !failed;
   const showTimeoutFail = elapsed >= 75 || failed;
+
+  // The grid holds its shape from the first paint: an empty catalogue area for two seconds
+  // reads as a broken store, and the old 2s blank delay was exactly that gap.
+  if (variant === "catalog" && !failed) {
+    return (
+      <main
+        className="mx-auto w-full max-w-[1280px] px-4 py-8 sm:px-5"
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+      >
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="midad-skeleton h-8 w-48 rounded-[10px]" />
+            <div className="midad-skeleton mt-2 h-4 w-24 rounded-[8px]" />
+          </div>
+          <div className="midad-skeleton h-[44px] w-[120px] rounded-[10px]" />
+        </div>
+        <div className="midad-skeleton mb-5 h-[46px] w-full rounded-[999px]" />
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="midad-card overflow-hidden p-0">
+              <div className="midad-skeleton aspect-[4/5] w-full rounded-none border-0" />
+              <div className="space-y-2 p-3">
+                <div className="midad-skeleton h-4 w-full rounded-[8px]" />
+                <div className="midad-skeleton h-4 w-2/3 rounded-[8px]" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <span className="sr-only">{lang === "ar" ? "جارٍ تحميل المنتجات" : "Loading products"}</span>
+      </main>
+    );
+  }
 
   return (
     <div className="mx-auto w-full max-w-[1200px] px-5 py-12" role="status" aria-live="polite">
