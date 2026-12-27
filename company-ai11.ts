@@ -487,12 +487,21 @@ function cataloguePhoto(entry: CatalogueProduct): string {
   const images = (entry.images ?? []).map((url) => String(url ?? "").trim());
   return images.find((url) => /^https?:\/\//i.test(url)) ?? "";
 }
+
+// The supplier usually publishes several real photos of the same model. The store shows all of
+// them, so they are carried through instead of being cut to the single cover.
+function cataloguePhotos(entry: CatalogueProduct): string[] {
+  const images = (entry.images ?? []).map((url) => String(url ?? "").trim());
+  const http = images.filter((url) => /^https?:\/\//i.test(url));
+  return Array.from(new Set(http)).slice(0, 6);
+}
 function catalogueCandidate(entry: CatalogueProduct): CompanyProduct | null {
   const unit = Math.round(Number(entry.base_price_egp) * 100);
   const sell = Math.round(
     Number(entry.suggested_price_40pct_egp ?? entry.supplier_suggested_price_egp ?? 0) * 100
   );
   const photo = cataloguePhoto(entry);
+  const photos = cataloguePhotos(entry);
   if (!entry.id || !entry.name || !Number.isFinite(unit) || unit <= 0) return null;
   if (!Number.isFinite(sell) || sell <= 0 || !photo) return null;
   const rank = Number(entry.popularity_rank ?? 500) || 500;
@@ -524,7 +533,7 @@ function catalogueCandidate(entry: CatalogueProduct): CompanyProduct | null {
     breakevenCpaEGPMinor: 0,
     verdict: "test" as const,
     numbersAreAssumptions: false,
-    supplierImages: [photo],
+    supplierImages: photos.length > 0 ? photos : [photo],
     // Publish from the tag. Keyword inference on the name is only a last-resort fallback for rows
     // that have never been tagged, and it is known to miss items with vague titles.
     merchClass: isMerchClass(entry.family) ? entry.family : classifyMerch(entry.name, String(entry.category ?? "")),
@@ -619,9 +628,10 @@ export async function publishFromCatalogue(input: {
         `السعر ${formatEGP(priced.sellPriceEGPMinor)}`,
         "الدفع كاش للمندوب عند الاستلام",
       ].map((line) => shorten(line, 160)),
-      images: [photo],
-      imageKind: "supplier_photo",
-      coverVerified: true,
+      images: (priced.supplierImages ?? []).filter(Boolean).slice(0, 6).length > 0
+        ? (priced.supplierImages ?? []).filter(Boolean).slice(0, 6)
+        : [photo],
+      imageKind: "supplier_photo",      coverVerified: true,
       priceEGPMinor: priced.sellPriceEGPMinor,
       creativeSource: "template",
       adCopy: [shorten(`${priced.name} — ${formatEGP(priced.sellPriceEGPMinor)}`, 200)],
@@ -1597,6 +1607,7 @@ export async function writeCatalogueEntry(
   if (!listing) return { ok: false, id: "", slug: "", note: "مفيش صفحة بيع بعد" };
   const cover = listing.images[0] ?? "";
   const previews = listing.images.slice(1, 4);
+  const gallery = listing.images.filter(Boolean).slice(0, 6);
   const coverVerified = listing.coverVerified === true;
   // A verified supplier photo needs no previews: one real photo of the product is the cover.
   if (!cover || (!coverVerified && previews.length < 3)) {
@@ -1676,6 +1687,7 @@ export async function writeCatalogueEntry(
       format: "توصيل لكل مصر",
       coverImageUrl: cover,
       previewImages: previews,
+      gallery,
       features: listing.bullets,
       deliveryKind: "file",
       downloadPath: "",
