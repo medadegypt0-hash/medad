@@ -13,7 +13,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { formatMinor } from "../shared/money";
+import { formatMinor, stripPriceTail } from "../shared/money";
 import { shippingSummaryAr } from "../shared/shipping";
 import { arabicDigits, deliveryWindow } from "../shared/delivery";
 import {
@@ -396,9 +396,9 @@ export function EditionPage({
               {ar ? edition.title : edition.titleEn || edition.title}
             </h1>
 
-            {edition.subtitle && (
+            {stripPriceTail(edition.subtitle) && (
               <p className="mt-2.5 text-[15px] leading-[1.8] text-[#C9C3B6]">
-                {edition.subtitle}
+                {stripPriceTail(edition.subtitle)}
               </p>
             )}
 
