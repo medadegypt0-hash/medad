@@ -1,4 +1,5 @@
-import { Heart, MessageCircle, Search, User, Layers } from "lucide-react";
+import { useState } from "react";
+import { ChevronLeft, ChevronRight, Heart, Menu, MessageCircle, Search, User, Layers, X } from "lucide-react";
 import { buildWhatsappHref } from "../shared/types";
 
 export type StoreNavKey =
@@ -55,6 +56,8 @@ export function StoreHeader({
     whatsappNumber,
     lang === "ar" ? "مرحباً مداد، أريد الاستفسار عن منتج." : "Hello MIDAD, I have a question about a product."
   );
+  const [menuOpen, setMenuOpen] = useState(false);
+  const ar = lang === "ar";
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,6 +165,18 @@ export function StoreHeader({
         </form>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* On phones the whole navigation lives behind this button, so no item is ever clipped. */}
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-nav-panel"
+            aria-label={ar ? "القائمة" : "Menu"}
+            title={ar ? "القائمة" : "Menu"}
+            className="flex h-[44px] w-[44px] cursor-pointer items-center justify-center rounded-[10px] border border-[rgba(212,175,55,0.28)] bg-[#0F1420] text-[#D4AF37] transition-colors hover:border-[#D4AF37] md:hidden"
+          >
+            {menuOpen ? <X className="h-[18px] w-[18px]" /> : <Menu className="h-[18px] w-[18px]" />}
+          </button>
           {waHref && (
             <a
               href={waHref}
@@ -204,6 +219,41 @@ export function StoreHeader({
         </div>
       </div>
 
+      {/* Mobile navigation panel */}
+      {menuOpen && (
+        <div
+          id="mobile-nav-panel"
+          className="border-t border-[rgba(212,175,55,0.18)] bg-[#0F1420] px-4 pb-3 pt-1 md:hidden"
+        >
+          <ul className="flex flex-col">
+            {NAV_ITEMS.map((item) => {
+              const active = activeNav === item.key;
+              return (
+                <li key={item.key}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onNavigate(item.path);
+                    }}
+                    className={`flex min-h-[48px] w-full cursor-pointer items-center justify-between border-b border-[rgba(255,255,255,0.06)] text-start font-ui text-[14px] ${
+                      active ? "text-[#D4AF37]" : "text-[#F2EDE3]"
+                    }`}
+                  >
+                    <span>{ar ? item.ar : item.en}</span>
+                    {ar ? (
+                      <ChevronLeft className="h-4 w-4 text-[#8A93A5]" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-[#8A93A5]" />
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {/* Mobile search bar */}
       <form onSubmit={handleSearchSubmit} className="px-4 pb-3 md:hidden">
         <div className="relative">
@@ -225,7 +275,7 @@ export function StoreHeader({
       {/* 3. Nav row */}
       <nav
         aria-label={lang === "ar" ? "التنقل الرئيسي" : "Main navigation"}
-        className="h-[46px] border-t border-b border-[rgba(212,175,55,0.18)] bg-[#070A12]"
+        className="hidden h-[46px] border-t border-b border-[rgba(212,175,55,0.18)] bg-[#070A12] md:block"
       >
         <div className="no-scrollbar mx-auto flex h-full max-w-[1280px] items-center gap-5 overflow-x-auto px-4 sm:gap-6 sm:px-5">
           {NAV_ITEMS.map((item) => {
