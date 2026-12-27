@@ -371,6 +371,33 @@ async function probeSupplierSeries(cover: string): Promise<string[]> {
   return hits.sort((a, b) => galleryImageOrder(a) - galleryImageOrder(b));
 }
 
+// The catalogue's product_url points at msweq's own app shell, which carries no description.
+// The supplier's storefront page does, and its sitemap maps a product id to that page.
+const storefrontIndex: { at: number; map: Map<string, string> } = { at: 0, map: new Map() };
+
+async function storefrontUrlFor(id: string): Promise<string> {
+  const base = "https://volt-storee.myeasyorders.com";
+  if (Date.now() - storefrontIndex.at > 12 * 60 * 60 * 1000) {
+    try {
+      const res = await fetch(`${base}/sitemap.xml`, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const xml = await res.text();
+        const map = new Map<string, string>();
+        for (const match of xml.matchAll(/https:\/\/[^\s<>"]+\/products\/[A-Za-z0-9-]+/g)) {
+          const url = match[0];
+          const numbered = /\/products\/(\d+)-/.exec(url);
+          if (numbered) map.set(numbered[1].replace(/^0+(?=\d)/, ""), url);
+        }
+        storefrontIndex.map = map;
+        storefrontIndex.at = Date.now();
+      }
+    } catch {
+      // No sitemap, no extra sizing source: the store never invents measurements.
+    }
+  }
+  return storefrontIndex.map.get(id.replace(/^0+(?=\d)/, "")) || "";
+}
+
 const supplierPageCache = new Map<
   string,
   { at: number; images: string[]; sizeNote: string }
@@ -413,7 +440,10 @@ async function fetchSupplierPage(
       if (/sprite|logo|icon|favicon|placeholder/i.test(candidate)) continue;
       // Only the supplier's own product photos: the storefront's own chrome (logos, banners,
       // badges) is not a photo of this product.
-      if (!/^https?:\/\/(?:msweq\.com|cdn\.shopify\.com)\//i.test(candidate)) continue;
+      const isProductPhoto =
+        /^https?:\/\/msweq\.com\/media\/products\//i.test(candidate) ||
+        /^https?:\/\/cdn\.shopify\.com\//i.test(candidate);
+      if (!isProductPhoto) continue;
       if (!images.includes(candidate)) images.push(candidate);
     }
     const text = supplierText(html);
@@ -542,6 +572,10 @@ app.get("/api/editions/:slug/gallery", async (req: Request, res: Response) => {
       (typeof ed.sizeNote === "string" && ed.sizeNote.trim()) || entry.sizeNote || "";
     if (!sizeNote && entry.productUrl) {
       sizeNote = (await fetchSupplierPage(entry.productUrl)).sizeNote;
+    }
+    if (!sizeNote) {
+      const storefront = await storefrontUrlFor(slug.replace(/^msweq-/i, ""));
+      if (storefront) sizeNote = (await fetchSupplierPage(storefront)).sizeNote;
     }
     res.setHeader("Cache-Control", "public, max-age=600, s-maxage=3600");
     res.json({
