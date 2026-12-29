@@ -100,12 +100,18 @@ export function deliveryWindow(now: Date = new Date()): DeliveryWindow {
   const end = skipWeekend(addDays(today, 5));
   const startLabel = formatCairoDateAr(start);
   const endLabel = formatCairoDateAr(end);
+  // Thursday + 3 and Thursday + 5 both land after the Friday/Saturday break, so the two ends
+  // collapse onto one day. A range that reads "from 3 January to 3 January" looks broken to a
+  // shopper, so a single day is said once.
+  const sameDay = start.y === end.y && start.m === end.m && start.d === end.d;
   return {
     start,
     end,
     startLabel,
     endLabel,
-    ar: `اطلب اليوم، يوصلك من ${startLabel} إلى ${endLabel}`,
-    en: `Order today, arrives ${formatCairoDateEn(start)} – ${formatCairoDateEn(end)}`,
+    ar: sameDay ? `اطلب اليوم، يوصلك ${startLabel}` : `اطلب اليوم، يوصلك من ${startLabel} إلى ${endLabel}`,
+    en: sameDay
+      ? `Order today, arrives ${formatCairoDateEn(start)}`
+      : `Order today, arrives ${formatCairoDateEn(start)} – ${formatCairoDateEn(end)}`,
   };
 }
