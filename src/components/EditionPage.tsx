@@ -21,6 +21,7 @@ import {
   PRODUCT_TYPE_META,
   buildWhatsappHref,
   isPhysicalItem,
+  requiresSize,
   type Edition,
   type PublicSettings,
   type SizeChartRow,
@@ -185,8 +186,17 @@ export function EditionPage({
 
   const previews = edition?.previewImages ?? [];
   const isPhysicalEdition = Boolean(edition && isPhysicalItem(edition));
-  const availableSizes =
-    edition?.sizes && edition.sizes.length > 0 ? edition.sizes : CLOTHING_SIZES;
+  // A size is a clothing question. Bags and accessories in the same catalogue are physical
+  // too, and asking for S-3XL on a handbag stops the order before it starts.
+  const needsSize = Boolean(edition && requiresSize(edition));
+  const transferFirst = edition?.paymentFlow === "transfer_then_ship";
+  const payLabelAr = transferFirst ? "تحويل إنستاباي أو بنكي" : "الدفع عند الاستلام";
+  const payLabelEn = transferFirst ? "InstaPay or bank transfer" : "Cash on Delivery";
+  const availableSizes = needsSize
+    ? edition?.sizes && edition.sizes.length > 0
+      ? edition.sizes
+      : CLOTHING_SIZES
+    : [];
 
   // Every photo the supplier has for this product, plus the supplier's own sizing data.
   // The edition document only carries the cover, so the gallery comes from the server.
@@ -245,7 +255,7 @@ export function EditionPage({
 
   const handleBuy = () => {
     if (!edition) return;
-    if (isPhysicalEdition && !selectedSize) {
+    if (needsSize && !selectedSize) {
       setSizeErr(ar ? "اختر المقاس أولاً قبل المتابعة للطلب." : "Please select a size first.");
       return;
     }
@@ -301,7 +311,7 @@ export function EditionPage({
 
   const trustItems = [
     { icon: Zap, ar: isPhysicalEdition ? "توصيل ٣-٥ أيام" : "تسليم رقمي محمي", en: isPhysicalEdition ? "3-5 Day Delivery" : "Protected Digital Link" },
-    { icon: ShieldCheck, ar: isPhysicalEdition ? "الدفع عند الاستلام" : "دفع إلكتروني موثّق", en: isPhysicalEdition ? "Cash on Delivery" : "Verified Payment" },
+    { icon: ShieldCheck, ar: isPhysicalEdition ? payLabelAr : "دفع إلكتروني موثّق", en: isPhysicalEdition ? payLabelEn : "Verified Payment" },
     { icon: RefreshCcw, ar: isPhysicalEdition ? "استبدال ١٤ يوم" : "دعم فني بعد الشراء", en: isPhysicalEdition ? "14-Day Exchange" : "Post-Sale Support" },
     { icon: Headphones, ar: "دعم بالعربي", en: "Arabic Support" },
     { icon: FileCheck2, ar: isPhysicalEdition ? "توصيل لكل مصر" : "ملف عالي الجودة", en: isPhysicalEdition ? "All Egypt" : "High-Quality File" },
@@ -414,7 +424,7 @@ export function EditionPage({
             )}
 
             {/* Required size selector for clothing */}
-            {isPhysicalEdition && (
+            {needsSize && (
               <div className="mt-5">
                 <p className="mb-2 font-ui text-[12px] font-semibold text-[#F2EDE3]">
                   {ar ? "اختر المقاس (مطلوب)" : "Select size (required)"}
@@ -631,12 +641,16 @@ export function EditionPage({
               <dl className="divide-y divide-[rgba(255,255,255,0.06)] text-[13px]">
                 <div className="flex justify-between gap-4 py-2.5">
                   <dt className="text-[#8A93A5]">{ar ? "النوع" : "Type"}</dt>
-                  <dd className="text-[#F2EDE3]">{ar ? "ملابس" : "Clothing"}</dd>
+                  <dd className="text-[#F2EDE3]">
+                    {needsSize ? (ar ? "ملابس" : "Clothing") : ar ? "منتج فيزيائي" : "Physical product"}
+                  </dd>
                 </div>
-                <div className="flex justify-between gap-4 py-2.5">
-                  <dt className="text-[#8A93A5]">{ar ? "المقاسات المتاحة" : "Available sizes"}</dt>
-                  <dd className="text-[#F2EDE3]">{availableSizes.join(" · ")}</dd>
-                </div>
+                {needsSize && (
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-[#8A93A5]">{ar ? "المقاسات المتاحة" : "Available sizes"}</dt>
+                    <dd className="text-[#F2EDE3]">{availableSizes.join(" · ")}</dd>
+                  </div>
+                )}
                 {edition.fabric && (
                   <div className="flex justify-between gap-4 py-2.5">
                     <dt className="text-[#8A93A5]">{ar ? "الخامة" : "Fabric"}</dt>
@@ -679,8 +693,12 @@ export function EditionPage({
               <p className="text-[14px] leading-[1.85] text-[#F2EDE3]">
                 {isPhysicalEdition
                   ? ar
-                    ? `التوصيل من ٣ إلى ٥ أيام عمل حسب المحافظة. الدفع كاش للمندوب عند الاستلام، والشحن: ${shippingSummaryAr()}.`
-                    : "Delivery in 3 to 5 working days. Cash on delivery paid to the courier."
+                    ? transferFirst
+                      ? `التوصيل من ٣ إلى ٥ أيام عمل حسب المحافظة. الدفع بتحويل إنستاباي أو بنكي، والشحن بعد تأكيد التحويل: ${shippingSummaryAr()}.`
+                      : `التوصيل من ٣ إلى ٥ أيام عمل حسب المحافظة. الدفع كاش للمندوب عند الاستلام، والشحن: ${shippingSummaryAr()}.`
+                    : transferFirst
+                      ? "Delivery in 3 to 5 working days. Pay by InstaPay or bank transfer; we ship once the transfer is confirmed."
+                      : "Delivery in 3 to 5 working days. Cash on delivery paid to the courier."
                   : ar
                     ? "لا يوجد شحن. بمجرد اعتماد التحويل، يظهر رابط تحميل محمي مباشر داخل صفحة تتبّع طلبك."
                     : "Instant protected download link once payment is confirmed."}
