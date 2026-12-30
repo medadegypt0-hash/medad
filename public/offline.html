@@ -54,14 +54,92 @@
         cursor: pointer;
         min-height: 44px;
       }
+      button[disabled] {
+        opacity: 0.65;
+        cursor: progress;
+      }
     </style>
   </head>
   <body>
     <main class="card">
       <div class="brand">مداد</div>
-      <h1>الاتصال بالإنترنت مقطوع</h1>
-      <p>تحقق من اتصالك بالشبكة ثم أعد المحاولة لعرض أحدث المنتجات ومتابعة طلبك.</p>
-      <button type="button" onclick="window.location.reload()">إعادة المحاولة</button>
+      <h1 id="title">بنحاول نفتح المتجر…</h1>
+      <p id="msg">لو الإنترنت شغال، المتجر هيفتح لوحده في لحظة.</p>
+      <button type="button" id="retry">إعادة المحاولة</button>
     </main>
+    <script>
+      // A saved service worker can answer a navigation from its cache even when the network is
+      // fine, and a plain reload then lands on this page again. The retry drops the worker and
+      // its caches first, so the next load really comes from the server.
+      (function () {
+        var title = document.getElementById('title');
+        var msg = document.getElementById('msg');
+        var retry = document.getElementById('retry');
+        var target = '/';
+
+        function dropSavedCopies() {
+          var jobs = [];
+          try {
+            if ('serviceWorker' in navigator) {
+              jobs.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+          } catch (e) {}
+          try {
+            if (window.caches && caches.keys) {
+              jobs.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                })
+              );
+            }
+          } catch (e) {}
+          return Promise.all(jobs).catch(function () {});
+        }
+
+        retry.addEventListener('click', function () {
+          retry.disabled = true;
+          msg.textContent = 'بنحدّث الصفحة…';
+          dropSavedCopies().then(function () {
+            window.location.replace(target + '?r=' + Date.now());
+          });
+        });
+
+        var tries = 0;
+        function probe() {
+          if (!navigator.onLine) {
+            title.textContent = 'الاتصال بالإنترنت مقطوع';
+            msg.textContent = 'تحقق من اتصالك بالشبكة ثم اضغط إعادة المحاولة.';
+            return;
+          }
+          tries += 1;
+          title.textContent = 'بنحاول نفتح المتجر…';
+          msg.textContent = 'محاولة ' + tries;
+          fetch(target + '?probe=' + Date.now(), { cache: 'no-store' })
+            .then(function (res) {
+              if (res && res.status > 0) {
+                window.location.replace(target + '?r=' + Date.now());
+                return;
+              }
+              throw new Error('bad response');
+            })
+            .catch(function () {
+              if (tries < 4) {
+                msg.textContent = 'الخادم لسه صاحي من السكون، بنستنى شوية ونحاول تاني.';
+                setTimeout(probe, 4000);
+              } else {
+                title.textContent = 'الاتصال بالإنترنت مقطوع';
+                msg.textContent = 'الخادم مش بيرد. اضغط إعادة المحاولة، وهنشيل أي نسخة قديمة محفوظة في المتصفح.';
+                retry.disabled = false;
+              }
+            });
+        }
+
+        probe();
+      })();
+    </script>
   </body>
 </html>
