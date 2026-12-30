@@ -345,6 +345,70 @@ export function isPhysicalItem(
   );
 }
 
+/**
+ * Sizes belong to clothing, not to every physical product. The catalogue also carries bags,
+ * accessories and cosmetics, and asking a shopper to pick S–3XL for a handbag blocks the order.
+ * A product that carries its own sizes always asks for one; a product whose title names an
+ * accessory never does; the rest of the physical catalogue keeps the clothing sizes.
+ */
+const ACCESSORY_WORDS = [
+  "حقيبة",
+  "حقيبه",
+  "شنطة",
+  "شنطه",
+  "محفظة",
+  "محفظه",
+  "جزدان",
+  "حذاء",
+  "جزمه",
+  "جزمة",
+  "كعب",
+  "شبشب",
+  "صندل",
+  "ساعة",
+  "ساعه",
+  "عطر",
+  "نظارة",
+  "نظاره",
+  "إكسسوار",
+  "اكسسوار",
+  "حزام",
+  "شال",
+  "طرحة",
+  "قبعة",
+  "كاب",
+  "مكياج",
+  "كريم",
+  "سيروم",
+  "ماسك",
+  "فرشاة",
+  "أدوات",
+  "ادوات",
+];
+
+export function requiresSize(
+  item:
+    | {
+        title?: string;
+        titleEn?: string;
+        sizes?: string[] | null;
+        family?: string | null;
+        physical?: boolean;
+        type?: string;
+        deliveryKind?: string;
+        fulfillment?: string;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!item) return false;
+  if (Array.isArray(item.sizes) && item.sizes.length > 0) return true;
+  if (!isPhysicalItem(item)) return false;
+  const haystack = `${item.title ?? ""} ${item.titleEn ?? ""}`;
+  if (ACCESSORY_WORDS.some((word) => haystack.includes(word))) return false;
+  return true;
+}
+
 export function isTestOrder(order: { customerName?: string; customerContact?: string }): boolean {
   const hay = `${order.customerName || ""} ${order.customerContact || ""}`;
   return /test\s*buyer|test\s*order|تجربة|اختبار|تيست/i.test(hay);
