@@ -335,7 +335,17 @@ export function EditionPage({
             onClick={() => onNavigate("/products")}
             className="min-h-[32px] cursor-pointer hover:text-[#D4AF37]"
           >
-            {isPhysicalEdition ? (ar ? "ملابس" : "Clothing") : ar ? meta.labelAr : meta.labelEn}
+            {isPhysicalEdition
+              ? needsSize
+                ? ar
+                  ? "ملابس"
+                  : "Clothing"
+                : ar
+                  ? "منتج فيزيائي"
+                  : "Physical product"
+              : ar
+                ? meta.labelAr
+                : meta.labelEn}
           </button>
           <span aria-hidden="true">/</span>
           <span className="max-w-[240px] truncate text-[#F2EDE3]">{edition.title}</span>
@@ -397,8 +407,8 @@ export function EditionPage({
             <span className="mb-2 inline-flex w-fit items-center gap-2 rounded-[999px] border border-[rgba(212,175,55,0.35)] bg-[#0F1420] px-3 py-1 font-ui text-[11px] text-[#D4AF37]">
               {isPhysicalEdition
                 ? ar
-                  ? "ملابس · دفع عند الاستلام"
-                  : "Clothing · Cash on delivery"
+                  ? `${needsSize ? "ملابس" : "منتج فيزيائي"} · ${payLabelAr}`
+                  : `${needsSize ? "Clothing" : "Physical product"} · ${payLabelEn}`
                 : `${ar ? meta.labelAr : meta.labelEn} · ${edition.format || "PDF"}`}
             </span>
 
