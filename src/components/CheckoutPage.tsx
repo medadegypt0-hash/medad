@@ -6,6 +6,7 @@ import {
   buildWhatsappHref,
   generateOrderCode,
   isPhysicalItem,
+  requiresSize,
   type Edition,
   type PaymentMethod,
   type PublicSettings,
@@ -163,7 +164,8 @@ export function CheckoutPage({
     if (!okName || !okContact) return;
 
     const physical = isPhysicalItem(edition);
-    if (physical && !size) {
+    const sizeNeeded = requiresSize(edition);
+    if (physical && sizeNeeded && !size) {
       setSizeErr("اختر المقاس قبل تأكيد الطلب.");
       return;
     }
@@ -171,11 +173,12 @@ export function CheckoutPage({
       setGovernorateErr("اختر المحافظة لحساب الشحن.");
       return;
     }
-    if (!physical && !(hasInstapay || hasWallet || hasBank)) {
+    const codFlow = physical && edition.paymentFlow !== "transfer_then_ship";
+    if (!codFlow && !(hasInstapay || hasWallet || hasBank)) {
       setSubmitError("وسائل التحويل الرقمي غير مفعّلة حالياً. تواصل معنا عبر واتساب.");
       return;
     }
-    if (!physical && !receiptUrl) {
+    if (!codFlow && !receiptUrl) {
       setReceiptErr("ارفع صورة التحويل قبل تأكيد الطلب.");
       return;
     }
@@ -191,9 +194,9 @@ export function CheckoutPage({
         customerEmail: email,
         customerPhone: contact,
         governorate: physical ? governorate : "",
-        size: physical ? size : undefined,
-        paymentMethod: physical ? "cod" : method,
-        receiptUrl: physical ? undefined : receiptUrl || undefined,
+        size: physical && sizeNeeded ? size : undefined,
+        paymentMethod: codFlow ? "cod" : method,
+        receiptUrl: codFlow ? undefined : receiptUrl || undefined,
         discountCode: appliedDiscountCode || undefined,
       });
       if (!created.ok) {
@@ -233,8 +236,15 @@ export function CheckoutPage({
   }
 
   const isPhysicalEdition = isPhysicalItem(edition);
-  const availableSizes =
-    edition.sizes && edition.sizes.length > 0 ? edition.sizes : CLOTHING_SIZES;
+  // Bags and accessories are physical but carry no size, and some physical products are paid by
+  // transfer before shipping instead of cash on delivery. Both come from the product itself.
+  const needsSize = requiresSize(edition);
+  const payCod = isPhysicalEdition && edition.paymentFlow !== "transfer_then_ship";
+  const availableSizes = needsSize
+    ? edition.sizes && edition.sizes.length > 0
+      ? edition.sizes
+      : CLOTHING_SIZES
+    : [];
   const shippingMinor = isPhysicalEdition ? shippingFeeForGovernorate(governorate) : 0;
   const totalMinor = Math.max(
     0,
@@ -327,6 +337,7 @@ export function CheckoutPage({
 
             {isPhysicalEdition && (
               <>
+                {needsSize && (
                 <div>
                   <span className="mb-2 block font-ui text-[11px] text-[#C9C3B6]">
                     {ar ? "المقاس (مطلوب)" : "Size (required)"}
@@ -352,6 +363,7 @@ export function CheckoutPage({
                   </div>
                   {sizeErr && <p className="mt-1 text-[11px] text-[#E8C766]">{sizeErr}</p>}
                 </div>
+                )}
 
                 <label className="block">
                   <span className="mb-1.5 block font-ui text-[11px] text-[#C9C3B6]">
@@ -385,11 +397,11 @@ export function CheckoutPage({
 
           <section className="midad-card space-y-3 p-5 sm:p-6">
             <h2 className="font-display text-[20px] font-bold text-[#F2EDE3]">
-              {isPhysicalEdition ? "2. الدفع عند الاستلام" : "2. الدفع"}
+              {payCod ? "2. الدفع عند الاستلام" : "2. الدفع"}
             </h2>
-            {isPhysicalEdition ? (
+            {payCod ? (
               <div className="rounded-[10px] border border-[rgba(212,175,55,0.4)] bg-[#131A28] px-4 py-3 text-[13px] leading-[1.8] text-[#E8C766]">
-                لا يوجد دفع مسبق. تدفع كاش للمندوب عند استلام الطلب، ونتصل بك لتأكيد المقاس والعنوان قبل الشحن.
+                لا يوجد دفع مسبق. تدفع كاش للمندوب عند استلام الطلب، ونتصل بك لتأكيد {needsSize ? "المقاس و" : ""}العنوان قبل الشحن.
               </div>
             ) : digitalMethodAvailable ? (
               <div className="space-y-3">
@@ -579,7 +591,7 @@ export function CheckoutPage({
 
             <button
               type="button"
-              disabled={submitting || (!isPhysicalEdition && !digitalMethodAvailable)}
+              disabled={submitting || (!payCod && !digitalMethodAvailable)}
               onClick={() => void handleSubmit()}
               className="midad-gold-btn min-h-[48px] w-full cursor-pointer font-ui text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
             >
