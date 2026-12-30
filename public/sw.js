@@ -1,6 +1,6 @@
 /* MIDAD service worker — installability, static assets, and branded offline fallback.
    Never caches API responses or HTML pages so pricing, stock, and order status stay live. */
-const CACHE = "midad-static-v3";
+const CACHE = "midad-static-v4";
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [
   "/manifest.webmanifest",
@@ -36,13 +36,23 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network first, fall back to offline.html when disconnected
+  // Navigation requests: network first. A sleeping free instance can drop the first request
+  // even though the shopper is online, so the worker tries again before it shows the offline
+  // card — the card used to appear on a slow wake-up and left the shopper stuck.
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req).catch(async () => {
+      (async () => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            return await fetch(req);
+          } catch (err) {
+            if (attempt === 2 || self.navigator.onLine === false) break;
+            await new Promise((resolve) => setTimeout(resolve, 1500 + attempt * 2000));
+          }
+        }
         const cache = await caches.open(CACHE);
         return (await cache.match(OFFLINE_URL)) || Response.error();
-      })
+      })()
     );
     return;
   }
