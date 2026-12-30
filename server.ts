@@ -13,6 +13,7 @@ import {
   PRODUCT_TYPE_META,
   computeDiscountAmountMinor,
   isPhysicalItem,
+  requiresSize,
   isTestOrder,
   isValidImageUrl,
   isValidOrderCode,
@@ -784,7 +785,9 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
       res.status(400).json({ ok: false, reason: "اختر المحافظة لحساب الشحن." });
       return;
     }
-    if (isPhysical && !(CLOTHING_SIZES as readonly string[]).includes(size)) {
+    // Only clothing carries a size. A bag or an accessory is physical too, and demanding
+    // S-3XL for it used to block the order on the server.
+    if (isPhysical && requiresSize(edition) && !(CLOTHING_SIZES as readonly string[]).includes(size)) {
       res.status(400).json({ ok: false, reason: "اختر المقاس المطلوب (S إلى 3XL)." });
       return;
     }
