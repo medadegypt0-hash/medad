@@ -30,6 +30,7 @@ import {
 } from "./src/shared/types.ts";
 import {
   buildEditionArtifact,
+  buildEditionArtifactBuffer,
   createSignedDownloadToken,
   enforceSigningSecretOrExit,
   verifySignedDownloadToken,
@@ -62,7 +63,8 @@ import {
 import { generateProductDraft } from "./server/gemini.ts";
 import { mountEngine } from "./server/engine/index.ts";
 import { cloudinarySignedUrl } from "./server/cloudinary.ts";
-import { EditionFileError, readEditionFile } from "./server/editionFiles.ts";
+import { EditionFileError, putEditionFileChunk, readEditionFile } from "./server/editionFiles.ts";
+import { StorageNotConfiguredError } from "./server/storage.ts";
 import { mountCompany } from "./company.ts";
 import { mountOwnerStudio, recordStudioEvent } from "./server/ownerStudio.ts";
 import {
@@ -2377,12 +2379,43 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, 
       updatedAt: now,
     };
 
-    // Build real server-side artifact in delivery/{slug}/
-    const artifact = await buildEditionArtifact(
-      { ...product, priceEGPMinor, priceUSDMinor },
-      editionDraft,
-      settings
-    );
+    // Build real server-side artifact in delivery/{slug}/. When object storage is not
+    // configured on this service, the finished file is stored in Firestore chunks
+    // (edition_files) instead: the download route serves that first, so delivery works
+    // without S3.
+    let artifact: { relativePath: string; pages: number };
+    try {
+      artifact = await buildEditionArtifact(
+        { ...product, priceEGPMinor, priceUSDMinor },
+        editionDraft,
+        settings
+      );
+    } catch (err) {
+      if (!(err instanceof StorageNotConfiguredError)) throw err;
+      const built = await buildEditionArtifactBuffer(
+        { ...product, priceEGPMinor, priceUSDMinor },
+        editionDraft,
+        settings
+      );
+      const CHUNK = 480_000;
+      const totalChunks = Math.max(1, Math.ceil(built.buffer.byteLength / CHUNK));
+      const checksum = crypto.createHash("sha256").update(built.buffer).digest("hex");
+      for (let i = 0; i < totalChunks; i += 1) {
+        const slice = built.buffer.subarray(i * CHUNK, (i + 1) * CHUNK);
+        await putEditionFileChunk({
+          slug,
+          index: i,
+          totalChunks,
+          data: slice.toString("base64"),
+          checksum,
+          bytes: built.buffer.byteLength,
+          contentType: built.contentType,
+          filename: built.filename,
+          final: i === totalChunks - 1,
+        });
+      }
+      artifact = { relativePath: `edition_files/${slug}`, pages: built.pages };
+    }
     editionDraft.downloadPath = artifact.relativePath;
     editionDraft.pages = artifact.pages;
 
