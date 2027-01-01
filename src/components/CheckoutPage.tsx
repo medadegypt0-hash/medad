@@ -12,7 +12,6 @@ import {
   type PublicSettings,
 } from "../shared/types";
 import { ColdStartLoader } from "./ColdStartLoader";
-import { readPublicEditionFromFirestore } from "../lib/clientFirestore";
 import { apiCheckDiscount, apiCreateOrder, apiGetPublicEdition } from "../lib/api";
 import { GOVERNORATES, shippingFeeForGovernorate, shippingSummaryAr } from "../shared/shipping";
 import { compressReceiptImage } from "../lib/imageCompress";
@@ -80,7 +79,17 @@ export function CheckoutPage({
     let active = true;
     setLoading(true);
     (async () => {
-      let found = await readPublicEditionFromFirestore(firebaseCfg, slug);
+      // The Firestore SDK is ~100 kB gzipped and only needed when the server read fails, so it is
+      // fetched on demand instead of riding along in the entry bundle every shopper downloads.
+      let found = null;
+      if (firebaseCfg) {
+        try {
+          const { readPublicEditionFromFirestore } = await import("../lib/clientFirestore");
+          found = await readPublicEditionFromFirestore(firebaseCfg, slug);
+        } catch {
+          found = null;
+        }
+      }
       if (!found && !credentialsMissing) {
         try {
           found = await apiGetPublicEdition(slug);
