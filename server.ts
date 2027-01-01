@@ -2137,17 +2137,7 @@ app.delete("/api/studio/products/:id", requireOwner, async (req: Request, res: R
 // Server-side Product Draft Generation (Gemini Interactions API)
 // ==================================================
 
-app.post("/api/generate/product", requireOwner, async (req: Request, res: Response) => {
-  // De-duplication: product generation belongs to AMUN. MIDAD only receives finished products
-  // through /api/ingest/product. Set MIDAD_FACTORY=on to re-enable this legacy path.
-  if (String(process.env.MIDAD_FACTORY ?? "off").toLowerCase() !== "on") {
-    res.status(410).json({
-      error: "مصنع مداد متوقف. التوليد مسؤولية آمون استوديو، والمنتج بينزل هنا جاهز.",
-      code: "FACTORY_MOVED_TO_AMUN",
-      factory: "https://amun-1.onrender.com/app/studio-v2",
-    });
-    return;
-  }
+async function handleGenerateProductDraft(req: Request, res: Response): Promise<void> {
   const parsed = generateProductRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -2223,7 +2213,27 @@ app.post("/api/generate/product", requireOwner, async (req: Request, res: Respon
     const msg = err instanceof Error ? err.message : "فشل توليد المسودة";
     res.status(502).json({ error: msg, status: "draft" });
   }
+}
+
+// De-duplication: product generation belongs to AMUN. MIDAD receives finished products through
+// /api/ingest/product. Set MIDAD_FACTORY=on to re-enable this legacy path.
+app.post("/api/generate/product", requireOwner, async (req: Request, res: Response) => {
+  if (String(process.env.MIDAD_FACTORY ?? "off").toLowerCase() !== "on") {
+    res.status(410).json({
+      error: "مصنع مداد متوقف. التوليد مسؤولية آمون استوديو، والمنتج بينزل هنا جاهز.",
+      code: "FACTORY_MOVED_TO_AMUN",
+      factory: "https://amun-1.onrender.com/app/studio-v2",
+    });
+    return;
+  }
+  await handleGenerateProductDraft(req, res);
 });
+
+// The studio's «اصنع المسودة» button posts here. The route was removed when generation moved to
+// Amun but the button stayed, so every attempt got Express's HTML 404 page and the studio showed
+// "Unexpected token '<' ... is not valid JSON" — the content step never opened. The owner's own
+// studio keeps a working generator on this path.
+app.post("/api/studio/generate", requireOwner, handleGenerateProductDraft);
 
 // ==================================================
 // Idempotent Publish -> editions/{slug} + Real Artifacts (delivery/{slug}/)
@@ -2743,6 +2753,12 @@ async function start(): Promise<void> {
           }
           if (/\/assets\//.test(filePath)) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            return;
+          }
+          // Hero, banner and category art are the heaviest files a shopper downloads. A week of
+          // browser caching keeps a repeat visit from re-fetching megabytes on a phone.
+          if (/\/images\//.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=604800");
           }
         },
       })
