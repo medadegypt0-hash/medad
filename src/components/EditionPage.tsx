@@ -26,7 +26,6 @@ import {
   type PublicSettings,
   type SizeChartRow,
 } from "../shared/types";
-import { readPublicEditionFromFirestore } from "../lib/clientFirestore";
 import { apiGetEditionGallery, apiGetPublicEdition } from "../lib/api";
 import type { PublicFirebaseConfig } from "../lib/firebase";
 
@@ -149,7 +148,17 @@ export function EditionPage({
     setSizeGuideOpen(true);
 
     (async () => {
-      let found = await readPublicEditionFromFirestore(firebaseCfg, slug);
+      // The Firestore SDK is ~100 kB gzipped and only needed when the server read fails, so it is
+      // fetched on demand instead of riding along in the entry bundle every shopper downloads.
+      let found = null;
+      if (firebaseCfg) {
+        try {
+          const { readPublicEditionFromFirestore } = await import("../lib/clientFirestore");
+          found = await readPublicEditionFromFirestore(firebaseCfg, slug);
+        } catch {
+          found = null;
+        }
+      }
       if (!found && !credentialsMissing) {
         try {
           found = await apiGetPublicEdition(slug);
