@@ -123,6 +123,8 @@ export function HomeStorefront({
           <img
             src={HERO_IMAGE}
             alt={ar ? "متجر مداد للملابس" : "MIDAD store"}
+            fetchPriority="high"
+            decoding="async"
             className="h-full w-full object-cover object-center"
           />
           <div
