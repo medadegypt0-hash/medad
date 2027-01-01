@@ -128,6 +128,48 @@ function isPhysicalItem(item) {
   if (!item) return false;
   return item.physical === true || item.type === "physical" || item.deliveryKind === "shipping" || /cod|dropship|ship|physical/i.test(String(item.fulfillment ?? ""));
 }
+var ACCESSORY_WORDS = [
+  "\u062D\u0642\u064A\u0628\u0629",
+  "\u062D\u0642\u064A\u0628\u0647",
+  "\u0634\u0646\u0637\u0629",
+  "\u0634\u0646\u0637\u0647",
+  "\u0645\u062D\u0641\u0638\u0629",
+  "\u0645\u062D\u0641\u0638\u0647",
+  "\u062C\u0632\u062F\u0627\u0646",
+  "\u062D\u0630\u0627\u0621",
+  "\u062C\u0632\u0645\u0647",
+  "\u062C\u0632\u0645\u0629",
+  "\u0643\u0639\u0628",
+  "\u0634\u0628\u0634\u0628",
+  "\u0635\u0646\u062F\u0644",
+  "\u0633\u0627\u0639\u0629",
+  "\u0633\u0627\u0639\u0647",
+  "\u0639\u0637\u0631",
+  "\u0646\u0638\u0627\u0631\u0629",
+  "\u0646\u0638\u0627\u0631\u0647",
+  "\u0625\u0643\u0633\u0633\u0648\u0627\u0631",
+  "\u0627\u0643\u0633\u0633\u0648\u0627\u0631",
+  "\u062D\u0632\u0627\u0645",
+  "\u0634\u0627\u0644",
+  "\u0637\u0631\u062D\u0629",
+  "\u0642\u0628\u0639\u0629",
+  "\u0643\u0627\u0628",
+  "\u0645\u0643\u064A\u0627\u062C",
+  "\u0643\u0631\u064A\u0645",
+  "\u0633\u064A\u0631\u0648\u0645",
+  "\u0645\u0627\u0633\u0643",
+  "\u0641\u0631\u0634\u0627\u0629",
+  "\u0623\u062F\u0648\u0627\u062A",
+  "\u0627\u062F\u0648\u0627\u062A"
+];
+function requiresSize(item) {
+  if (!item) return false;
+  if (Array.isArray(item.sizes) && item.sizes.length > 0) return true;
+  if (!isPhysicalItem(item)) return false;
+  const haystack = `${item.title ?? ""} ${item.titleEn ?? ""}`;
+  if (ACCESSORY_WORDS.some((word) => haystack.includes(word))) return false;
+  return true;
+}
 function isTestOrder(order) {
   const hay = `${order.customerName || ""} ${order.customerContact || ""}`;
   return /test\s*buyer|test\s*order|تجربة|اختبار|تيست/i.test(hay);
@@ -4775,7 +4817,7 @@ async function writeCatalogueEntry(product) {
     type: "digital",
     title: listing.title,
     titleEn: listing.title,
-    subtitle: `\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629 \xB7 ${formatEGP(listing.priceEGPMinor)}`,
+    subtitle: "\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629",
     description: listing.description,
     descriptionEn: listing.description,
     language: "ar",
@@ -4824,7 +4866,7 @@ async function writeCatalogueEntry(product) {
       type: "digital",
       title: listing.title,
       titleEn: listing.title,
-      subtitle: `\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629 \xB7 ${formatEGP(listing.priceEGPMinor)}`,
+      subtitle: "\u0627\u0644\u062F\u0641\u0639 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0645\u0646 \u0663 \u0625\u0644\u0649 \u0665 \u0623\u064A\u0627\u0645 \u0639\u0645\u0644\u060C \u062D\u0633\u0628 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629",
       description: listing.description,
       priceEGPMinor: listing.priceEGPMinor,
       priceUSDMinor: 0,
@@ -6967,6 +7009,26 @@ function lightEdition(e) {
     previewCount: Array.isArray(e.previewImages) ? e.previewImages.length : 0
   };
 }
+var EDITIONS_FALLBACK_PATH = path3.join(process.cwd(), ".cache", "editions.json");
+function writeEditionsFallback(editions) {
+  try {
+    fs3.mkdirSync(path3.dirname(EDITIONS_FALLBACK_PATH), { recursive: true });
+    const tmp = `${EDITIONS_FALLBACK_PATH}.tmp`;
+    fs3.writeFileSync(tmp, JSON.stringify(editions));
+    fs3.renameSync(tmp, EDITIONS_FALLBACK_PATH);
+  } catch (err) {
+    console.warn(`[editions] could not write the fallback catalogue: ${String(err)}`);
+  }
+}
+function readEditionsFallback() {
+  try {
+    const raw = fs3.readFileSync(EDITIONS_FALLBACK_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 app.get("/api/editions", async (_req, res) => {
   if (getCredentialsStatus() === "missing") {
     res.json({ editions: [], credentials: "missing" });
@@ -6982,9 +7044,18 @@ app.get("/api/editions", async (_req, res) => {
         String(a.updatedAt || a.createdAt || "")
       );
     });
+    const light = published.map(lightEdition);
+    writeEditionsFallback(light);
     res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
-    res.json({ editions: published.map(lightEdition), credentials: "service-account" });
+    res.json({ editions: light, credentials: "service-account" });
   } catch (err) {
+    const fallback = readEditionsFallback();
+    if (fallback) {
+      console.warn("[editions] serving the last good catalogue while Firestore is unavailable");
+      res.setHeader("Cache-Control", "public, max-age=30, s-maxage=60");
+      res.json({ editions: fallback, credentials: "service-account", stale: true });
+      return;
+    }
     handleServerError(res, err);
   }
 });
@@ -7408,7 +7479,7 @@ app.post("/api/orders", publicRateLimiter, async (req, res) => {
       res.status(400).json({ ok: false, reason: "\u0627\u062E\u062A\u0631 \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0629 \u0644\u062D\u0633\u0627\u0628 \u0627\u0644\u0634\u062D\u0646." });
       return;
     }
-    if (isPhysical && !CLOTHING_SIZES.includes(size)) {
+    if (isPhysical && requiresSize(edition) && !CLOTHING_SIZES.includes(size)) {
       res.status(400).json({ ok: false, reason: "\u0627\u062E\u062A\u0631 \u0627\u0644\u0645\u0642\u0627\u0633 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 (S \u0625\u0644\u0649 3XL)." });
       return;
     }
@@ -8613,15 +8684,7 @@ app.delete("/api/studio/products/:id", requireOwner, async (req, res) => {
     handleServerError(res, err);
   }
 });
-app.post("/api/generate/product", requireOwner, async (req, res) => {
-  if (String(process.env.MIDAD_FACTORY ?? "off").toLowerCase() !== "on") {
-    res.status(410).json({
-      error: "\u0645\u0635\u0646\u0639 \u0645\u062F\u0627\u062F \u0645\u062A\u0648\u0642\u0641. \u0627\u0644\u062A\u0648\u0644\u064A\u062F \u0645\u0633\u0624\u0648\u0644\u064A\u0629 \u0622\u0645\u0648\u0646 \u0627\u0633\u062A\u0648\u062F\u064A\u0648\u060C \u0648\u0627\u0644\u0645\u0646\u062A\u062C \u0628\u064A\u0646\u0632\u0644 \u0647\u0646\u0627 \u062C\u0627\u0647\u0632.",
-      code: "FACTORY_MOVED_TO_AMUN",
-      factory: "https://amun-1.onrender.com/app/studio-v2"
-    });
-    return;
-  }
+async function handleGenerateProductDraft(req, res) {
   const parsed = generateProductRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -8682,7 +8745,19 @@ app.post("/api/generate/product", requireOwner, async (req, res) => {
     const msg = err instanceof Error ? err.message : "\u0641\u0634\u0644 \u062A\u0648\u0644\u064A\u062F \u0627\u0644\u0645\u0633\u0648\u062F\u0629";
     res.status(502).json({ error: msg, status: "draft" });
   }
+}
+app.post("/api/generate/product", requireOwner, async (req, res) => {
+  if (String(process.env.MIDAD_FACTORY ?? "off").toLowerCase() !== "on") {
+    res.status(410).json({
+      error: "\u0645\u0635\u0646\u0639 \u0645\u062F\u0627\u062F \u0645\u062A\u0648\u0642\u0641. \u0627\u0644\u062A\u0648\u0644\u064A\u062F \u0645\u0633\u0624\u0648\u0644\u064A\u0629 \u0622\u0645\u0648\u0646 \u0627\u0633\u062A\u0648\u062F\u064A\u0648\u060C \u0648\u0627\u0644\u0645\u0646\u062A\u062C \u0628\u064A\u0646\u0632\u0644 \u0647\u0646\u0627 \u062C\u0627\u0647\u0632.",
+      code: "FACTORY_MOVED_TO_AMUN",
+      factory: "https://amun-1.onrender.com/app/studio-v2"
+    });
+    return;
+  }
+  await handleGenerateProductDraft(req, res);
 });
+app.post("/api/studio/generate", requireOwner, handleGenerateProductDraft);
 app.post("/api/studio/products/:id/edition-draft", requireOwner, async (req, res) => {
   if (getCredentialsStatus() === "missing") {
     res.status(503).json({ error: "server credentials missing" });
@@ -8802,11 +8877,39 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req, res) => {
       createdAt: now,
       updatedAt: now
     };
-    const artifact = await buildEditionArtifact(
-      { ...product, priceEGPMinor, priceUSDMinor },
-      editionDraft,
-      settings
-    );
+    let artifact;
+    try {
+      artifact = await buildEditionArtifact(
+        { ...product, priceEGPMinor, priceUSDMinor },
+        editionDraft,
+        settings
+      );
+    } catch (err) {
+      if (!(err instanceof StorageNotConfiguredError)) throw err;
+      const built = await buildEditionArtifactBuffer(
+        { ...product, priceEGPMinor, priceUSDMinor },
+        editionDraft,
+        settings
+      );
+      const CHUNK = 48e4;
+      const totalChunks = Math.max(1, Math.ceil(built.buffer.byteLength / CHUNK));
+      const checksum = crypto10.createHash("sha256").update(built.buffer).digest("hex");
+      for (let i = 0; i < totalChunks; i += 1) {
+        const slice = built.buffer.subarray(i * CHUNK, (i + 1) * CHUNK);
+        await putEditionFileChunk({
+          slug,
+          index: i,
+          totalChunks,
+          data: slice.toString("base64"),
+          checksum,
+          bytes: built.buffer.byteLength,
+          contentType: built.contentType,
+          filename: built.filename,
+          final: i === totalChunks - 1
+        });
+      }
+      artifact = { relativePath: `edition_files/${slug}`, pages: built.pages };
+    }
     editionDraft.downloadPath = artifact.relativePath;
     editionDraft.pages = artifact.pages;
     await setDoc("editions", slug, editionDraft, {
@@ -9057,6 +9160,26 @@ function normalizeEditCode(input) {
 function editTemplatePath(id) {
   return path3.resolve(process.cwd(), "dist", "edit-templates", `${id}.json`);
 }
+function startKeepAlive() {
+  const base = (process.env.SITE_URL || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (!/^https:\/\//.test(base)) {
+    console.warn("[keepalive] SITE_URL/APP_URL is not an https URL; self-ping disabled");
+    return;
+  }
+  const everyMs = 10 * 60 * 1e3;
+  const tick = () => {
+    const hourUtc = (/* @__PURE__ */ new Date()).getUTCHours();
+    if (hourUtc < 6 || hourUtc >= 23) return;
+    void fetch(`${base}/api/health`, { signal: AbortSignal.timeout(2e4) }).then((res) => {
+      console.log(`[keepalive] ping ${res.status}`);
+    }).catch((err) => {
+      console.warn(`[keepalive] ping failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  };
+  const timer = setInterval(tick, everyMs);
+  if (typeof timer.unref === "function") timer.unref();
+  console.log(`[keepalive] self-ping every 10 min, 06:00-23:00 UTC, target ${base}`);
+}
 async function start() {
   const isProd = process.env.NODE_ENV === "production";
   if (isProd) {
@@ -9079,6 +9202,10 @@ async function start() {
           }
           if (/\/assets\//.test(filePath)) {
             res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            return;
+          }
+          if (/\/images\//.test(filePath)) {
+            res.setHeader("Cache-Control", "public, max-age=604800");
           }
         }
       })
@@ -9178,6 +9305,7 @@ async function start() {
     });
     app.use(vite.middlewares);
   }
+  startKeepAlive();
   const port = Number(process.env.PORT || 3e3);
   app.listen(port, "0.0.0.0", () => {
     const creds = getCredentialsStatus();
