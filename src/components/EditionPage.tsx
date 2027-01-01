@@ -210,12 +210,19 @@ export function EditionPage({
   // Every photo the supplier has for this product, plus the supplier's own sizing data.
   // The edition document only carries the cover, so the gallery comes from the server.
   useEffect(() => {
-    if (!edition || !isPhysicalItem(edition)) return;
+    if (!edition) return;
     let active = true;
     const fallback = [edition.coverImageUrl, ...(edition.previewImages ?? [])].filter(
       (url): url is string => Boolean(url)
     );
+    // Every edition gets a gallery from its own cover and previews. Before this, only physical
+    // items did, so a digital book opened on an empty black panel where its cover should be.
     setGallery(fallback);
+    if (!isPhysicalItem(edition)) {
+      return () => {
+        active = false;
+      };
+    }
     apiGetEditionGallery(edition.slug)
       .then((data) => {
         if (!active) return;
