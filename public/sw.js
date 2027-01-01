@@ -1,7 +1,10 @@
-/* MIDAD service worker — installability, static assets, and branded offline fallback.
-   Never caches API responses or HTML pages so pricing, stock, and order status stay live. */
-const CACHE = "midad-static-v4";
+/* MIDAD service worker — installability, static assets, catalogue cache, offline fallback.
+   HTML and orders stay network-only. Catalogue JSON is served from cache first so a sleeping
+   free instance never blocks the first paint, then refreshed in the background. */
+const CACHE = "midad-static-v5";
+const DATA_CACHE = "midad-data-v1";
 const OFFLINE_URL = "/offline.html";
+const DATA_FRESH_MS = 10 * 60 * 1000;
 const PRECACHE = [
   "/manifest.webmanifest",
   "/offline.html",
@@ -24,7 +27,11 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+        Promise.all(
+          keys
+            .filter((k) => k !== CACHE && k !== DATA_CACHE)
+            .map((k) => caches.delete(k))
+        )
       )
       .then(() => self.clients.claim())
   );
@@ -52,6 +59,53 @@ self.addEventListener("fetch", (event) => {
         }
         const cache = await caches.open(CACHE);
         return (await cache.match(OFFLINE_URL)) || Response.error();
+      })()
+    );
+    return;
+  }
+
+  // Catalogue JSON: cache first, refresh in the background. This is the difference between a
+  // storefront that opens in 300ms and one that sits blank while Render wakes the instance.
+  if (url.pathname === "/api/editions" || url.pathname === "/api/config/public") {
+    const cacheP = caches.open(DATA_CACHE);
+    const network = (async () => {
+      try {
+        const res = await fetch(req);
+        if (res && res.ok) {
+          const cache = await cacheP;
+          const body = await res.clone().arrayBuffer();
+          await cache.put(
+            req,
+            new Response(body, {
+              status: 200,
+              headers: {
+                "content-type": res.headers.get("content-type") || "application/json",
+                "x-cached-at": String(Date.now()),
+              },
+            })
+          );
+        }
+        return res;
+      } catch (err) {
+        return null;
+      }
+    })();
+    event.waitUntil(network);
+    event.respondWith(
+      (async () => {
+        const cache = await cacheP;
+        const hit = await cache.match(req);
+        const cachedAt = Number((hit && hit.headers.get("x-cached-at")) || 0);
+        if (hit && Date.now() - cachedAt < DATA_FRESH_MS) return hit;
+        const res = await network;
+        if (res) return res;
+        return (
+          hit ||
+          new Response('{"error":"offline"}', {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          })
+        );
       })()
     );
     return;
