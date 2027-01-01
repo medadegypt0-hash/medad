@@ -2729,6 +2729,40 @@ function editTemplatePath(id: string): string {
   return path.resolve(process.cwd(), "dist", "edit-templates", `${id}.json`);
 }
 
+/**
+ * A free Render instance spins down after 15 minutes with no requests, and the next visitor then
+ * waits 50 seconds or more for the machine to boot — on a phone that reads as a dead shop. An
+ * outside cron is the usual fix, but a GitHub Actions schedule is throttled (measured 35 minutes
+ * between runs on a five-minute cron), so the server nudges its own public URL instead.
+ *
+ * It cannot wake a sleeping instance; it only has to be frequent enough that the instance never
+ * sleeps during shopping hours. Outside 06:00-23:00 UTC (08:00-01:00 Cairo) it stays quiet and
+ * lets the instance rest.
+ */
+function startKeepAlive(): void {
+  const base = (process.env.SITE_URL || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (!/^https:\/\//.test(base)) {
+    console.warn("[keepalive] SITE_URL/APP_URL is not an https URL; self-ping disabled");
+    return;
+  }
+  const everyMs = 10 * 60 * 1000;
+  const tick = () => {
+    const hourUtc = new Date().getUTCHours();
+    if (hourUtc < 6 || hourUtc >= 23) return;
+    void fetch(`${base}/api/health`, { signal: AbortSignal.timeout(20_000) })
+      .then((res) => {
+        console.log(`[keepalive] ping ${res.status}`);
+      })
+      .catch((err) => {
+        console.warn(`[keepalive] ping failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+  };
+  const timer = setInterval(tick, everyMs);
+  // Never hold the process open just for this.
+  if (typeof timer.unref === "function") timer.unref();
+  console.log(`[keepalive] self-ping every 10 min, 06:00-23:00 UTC, target ${base}`);
+}
+
 async function start(): Promise<void> {
   const isProd = process.env.NODE_ENV === "production";
   if (isProd) {
@@ -2872,6 +2906,8 @@ async function start(): Promise<void> {
     
 app.use(vite.middlewares);
   }
+
+  startKeepAlive();
 
   const port = Number(process.env.PORT || 3000);
   app.listen(port, "0.0.0.0", () => {

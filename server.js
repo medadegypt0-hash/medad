@@ -9131,6 +9131,26 @@ function normalizeEditCode(input) {
 function editTemplatePath(id) {
   return path3.resolve(process.cwd(), "dist", "edit-templates", `${id}.json`);
 }
+function startKeepAlive() {
+  const base = (process.env.SITE_URL || process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (!/^https:\/\//.test(base)) {
+    console.warn("[keepalive] SITE_URL/APP_URL is not an https URL; self-ping disabled");
+    return;
+  }
+  const everyMs = 10 * 60 * 1e3;
+  const tick = () => {
+    const hourUtc = (/* @__PURE__ */ new Date()).getUTCHours();
+    if (hourUtc < 6 || hourUtc >= 23) return;
+    void fetch(`${base}/api/health`, { signal: AbortSignal.timeout(2e4) }).then((res) => {
+      console.log(`[keepalive] ping ${res.status}`);
+    }).catch((err) => {
+      console.warn(`[keepalive] ping failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  };
+  const timer = setInterval(tick, everyMs);
+  if (typeof timer.unref === "function") timer.unref();
+  console.log(`[keepalive] self-ping every 10 min, 06:00-23:00 UTC, target ${base}`);
+}
 async function start() {
   const isProd = process.env.NODE_ENV === "production";
   if (isProd) {
@@ -9256,6 +9276,7 @@ async function start() {
     });
     app.use(vite.middlewares);
   }
+  startKeepAlive();
   const port = Number(process.env.PORT || 3e3);
   app.listen(port, "0.0.0.0", () => {
     const creds = getCredentialsStatus();
