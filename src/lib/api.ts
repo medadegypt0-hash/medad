@@ -22,7 +22,7 @@ export interface PublicConfigResponse {
 export async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 75_000
+  timeoutMs = 25_000
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -33,23 +33,23 @@ export async function fetchWithTimeout(
   }
 }
 
-export async function pingHealth(timeoutMs = 75_000): Promise<HealthResponse> {
+export async function pingHealth(timeoutMs = 25_000): Promise<HealthResponse> {
   const res = await fetchWithTimeout("/api/health", {}, timeoutMs);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as HealthResponse;
 }
 
-export async function fetchPublicConfig(): Promise<PublicConfigResponse> {
-  const res = await fetchWithTimeout("/api/config/public", {}, 75_000);
+export async function fetchPublicConfig(timeoutMs = 25_000): Promise<PublicConfigResponse> {
+  const res = await fetchWithTimeout("/api/config/public", {}, timeoutMs);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as PublicConfigResponse;
 }
 
-export async function fetchPublicEditions(): Promise<{
+export async function fetchPublicEditions(timeoutMs = 25_000): Promise<{
   editions: Edition[];
   credentials: "service-account" | "missing";
 }> {
-  const res = await fetchWithTimeout("/api/editions", {}, 75_000);
+  const res = await fetchWithTimeout("/api/editions", {}, timeoutMs);
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status}`) as Error & { status: number };
     err.status = res.status;
@@ -479,4 +479,21 @@ export async function apiGenerateCopilotReplies(
     fallback: boolean;
     thread: import("../shared/types").ReplyThread;
   };
+}
+
+/**
+ * One retry, on purpose: a free instance waking from sleep can drop the first request while it
+ * boots. A shopper on 4G should not have to tap "retry" for that.
+ */
+export async function withRetry<T>(fn: () => Promise<T>, attempts = 2, delayMs = 1200): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      last = err;
+      if (i < attempts - 1) await new Promise((r) => window.setTimeout(r, delayMs));
+    }
+  }
+  throw last;
 }
