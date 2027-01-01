@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { onAuthStateChanged, type User } from "firebase/auth";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import type { User } from "firebase/auth";
 import { ExternalLink, Heart, MessageSquareText, X } from "lucide-react";
 import {
   DEFAULT_PUBLIC_SETTINGS,
@@ -15,13 +15,10 @@ import {
   fetchPublicConfig,
   fetchPublicEditions,
   pingHealth,
+  withRetry,
+  type PublicConfigResponse,
 } from "./lib/api";
-import {
-  initFirebaseClient,
-  isFirebaseClientConfigured,
-  signOutOwner,
-  type PublicFirebaseConfig,
-} from "./lib/firebase";
+import { isFirebaseClientConfigured, type PublicFirebaseConfig } from "./lib/firebaseConfig";
 import { StoreHeader, type StoreNavKey } from "./components/StoreHeader";
 import { StoreFooter } from "./components/StoreFooter";
 import { InstallAppBanner } from "./components/InstallAppBanner";
@@ -34,17 +31,17 @@ import { PolicyPage, type PolicyPageKey } from "./components/PolicyPage";
 import { OrderDonePage } from "./components/OrderDonePage";
 import { AssistantSheet } from "./components/AssistantSheet";
 import { ColdStartLoader } from "./components/ColdStartLoader";
-import { AuthGate } from "./components/AuthGate";
-import { StudioShell } from "./components/studio/StudioShell";
-import { TodayView } from "./components/studio/TodayView";
-import { ProductsListView } from "./components/studio/ProductsListView";
-import { MakeProductView } from "./components/studio/MakeProductView";
-import { PreparePublishView } from "./components/studio/PreparePublishView";
-import { OrdersQueueView } from "./components/studio/OrdersQueueView";
-import { CopilotView } from "./components/studio/CopilotView";
-import { SettingsView } from "./components/studio/SettingsView";
-import { EditionFilesView } from "./components/studio/EditionFilesView";
-import { OwnerStudioView } from "./components/studio/OwnerStudioView";
+const AuthGate = lazy(() => import("./components/AuthGate").then((m) => ({ default: m.AuthGate })));
+const StudioShell = lazy(() => import("./components/studio/StudioShell").then((m) => ({ default: m.StudioShell })));
+const TodayView = lazy(() => import("./components/studio/TodayView").then((m) => ({ default: m.TodayView })));
+const ProductsListView = lazy(() => import("./components/studio/ProductsListView").then((m) => ({ default: m.ProductsListView })));
+const MakeProductView = lazy(() => import("./components/studio/MakeProductView").then((m) => ({ default: m.MakeProductView })));
+const PreparePublishView = lazy(() => import("./components/studio/PreparePublishView").then((m) => ({ default: m.PreparePublishView })));
+const OrdersQueueView = lazy(() => import("./components/studio/OrdersQueueView").then((m) => ({ default: m.OrdersQueueView })));
+const CopilotView = lazy(() => import("./components/studio/CopilotView").then((m) => ({ default: m.CopilotView })));
+const SettingsView = lazy(() => import("./components/studio/SettingsView").then((m) => ({ default: m.SettingsView })));
+const EditionFilesView = lazy(() => import("./components/studio/EditionFilesView").then((m) => ({ default: m.EditionFilesView })));
+const OwnerStudioView = lazy(() => import("./components/studio/OwnerStudioView").then((m) => ({ default: m.OwnerStudioView })));
 
 const WISHLIST_STORAGE_KEY = "medad_wishlist_v1";
 const AMUN_STUDIO_URL = "https://amun-1.onrender.com/app/studio-v2";
@@ -59,6 +56,42 @@ function loadInitialWishlist(): string[] {
       : [];
   } catch {
     return [];
+  }
+}
+
+const BOOT_CACHE_KEY = "medad_boot_cache_v2";
+const BOOT_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The catalogue of the last visit. A free Render instance sleeps when nobody visits and can hold
+ * the first byte for a minute while it wakes; without this the shopper stares at a skeleton and
+ * gives up. Cached prices are display-only — the server prices every order from Firestore.
+ */
+function readBootCache(): { config: PublicConfigResponse; editions: Edition[] } | null {
+  try {
+    const raw = window.localStorage.getItem(BOOT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      at?: number;
+      config?: PublicConfigResponse;
+      editions?: Edition[];
+    };
+    if (!parsed?.at || Date.now() - parsed.at > BOOT_CACHE_MAX_AGE_MS) return null;
+    if (!parsed.config || !Array.isArray(parsed.editions) || parsed.editions.length === 0) return null;
+    return { config: parsed.config, editions: parsed.editions };
+  } catch {
+    return null;
+  }
+}
+
+function writeBootCache(config: PublicConfigResponse, editions: Edition[]): void {
+  try {
+    window.localStorage.setItem(
+      BOOT_CACHE_KEY,
+      JSON.stringify({ at: Date.now(), config, editions })
+    );
+  } catch {
+    /* private mode or quota — the store still works, it just boots from the network */
   }
 }
 
@@ -79,6 +112,7 @@ export default function App() {
   const [ownerEmails, setOwnerEmails] = useState<string[]>([]);
   const [settings, setSettings] = useState<PublicSettings>(DEFAULT_PUBLIC_SETTINGS);
   const [editions, setEditions] = useState<Edition[]>([]);
+  const firebaseInitRef = useRef<string>("");
 
   // Auth state
   const [user, setUser] = useState<User | null>(null);
@@ -147,25 +181,23 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
-  const boot = useCallback(async () => {
-    setBootLoading(true);
-    setBootFailed(false);
-    setBootError("");
-    try {
-      await pingHealth(75_000);
-      const [cfg, pubEditions] = await Promise.all([
-        fetchPublicConfig(),
-        fetchPublicEditions(),
-      ]);
-      setFirebaseCfg(cfg.firebase);
-      setOwnerEmails(cfg.ownerEmails.map((e) => e.toLowerCase()));
-      setSettings(cfg.settings);
-      setCredentialsMissing(cfg.credentials === "missing");
-      setEditions(pubEditions.editions);
+  const applyBootConfig = useCallback((cfg: PublicConfigResponse) => {
+    setFirebaseCfg(cfg.firebase);
+    setOwnerEmails(cfg.ownerEmails.map((e) => e.toLowerCase()));
+    setSettings(cfg.settings);
+    setCredentialsMissing(cfg.credentials === "missing");
+  }, []);
 
-      if (isFirebaseClientConfigured(cfg.firebase)) {
-        const { auth } = initFirebaseClient(cfg.firebase);
-        onAuthStateChanged(auth, async (u) => {
+  // The auth SDK plus Firestore is ~170 kB of JavaScript. Shoppers never need it; the owner only
+  // needs it inside /app/*. Loading it at boot cost every phone visitor a second of download.
+  const ensureAuthListener = useCallback((cfg: PublicFirebaseConfig) => {
+    if (!isFirebaseClientConfigured(cfg)) return;
+    if (firebaseInitRef.current === cfg.projectId) return;
+    firebaseInitRef.current = cfg.projectId;
+    void Promise.all([import("./lib/firebase"), import("firebase/auth")]).then(
+      ([fb, authMod]) => {
+        const { auth } = fb.initFirebaseClient(cfg);
+        authMod.onAuthStateChanged(auth, async (u) => {
           setUser(u);
           if (u) {
             const t = await u.getIdToken();
@@ -175,6 +207,36 @@ export default function App() {
           }
         });
       }
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseCfg || !path.startsWith("/app/")) return;
+    ensureAuthListener(firebaseCfg);
+  }, [path, firebaseCfg, ensureAuthListener]);
+
+  const boot = useCallback(async () => {
+    setBootLoading(true);
+    setBootFailed(false);
+    setBootError("");
+    // Paint the last catalogue first: a waking free instance must not mean a blank storefront.
+    let paintedFromCache = false;
+    const cached = readBootCache();
+    if (cached) {
+      applyBootConfig(cached.config);
+      setEditions(cached.editions);
+      paintedFromCache = true;
+      setBootLoading(false);
+    }
+    try {
+      // No serial health gate: /api/config/public and /api/editions already prove the server is
+      // up, and one extra round trip on a cold instance is one extra wait for the shopper.
+      const [cfg, pubEditions] = await withRetry(() =>
+        Promise.all([fetchPublicConfig(25_000), fetchPublicEditions(25_000)])
+      );
+      applyBootConfig(cfg);
+      setEditions(pubEditions.editions);
+      writeBootCache(cfg, pubEditions.editions);
     } catch (err) {
       const status = Number((err as { status?: number } | null)?.status ?? 0);
       const isTimeout = (err as { name?: string } | null)?.name === "AbortError";
@@ -191,11 +253,11 @@ export default function App() {
               ? "تعذر تحميل المتجر. جرّب تاني."
               : "The store could not load. Please retry."
       );
-      setBootFailed(true);
+      if (!paintedFromCache) setBootFailed(true);
     } finally {
       setBootLoading(false);
     }
-  }, [lang]);
+  }, [applyBootConfig, lang]);
 
   useEffect(() => {
     void boot();
@@ -410,6 +472,7 @@ export default function App() {
           variant={path === "/products" ? "catalog" : "default"}
         />
       ) : isStudioRoute ? (
+        <Suspense fallback={<ColdStartLoader lang={lang} variant="catalog" />}>
         <AuthGate
           lang={lang}
           firebaseConfig={firebaseCfg}
@@ -425,7 +488,7 @@ export default function App() {
             ownerEmail={ownerEmail}
             onNavigate={navigate}
             onSignOut={() => {
-              void signOutOwner();
+              void import("./lib/firebase").then((fb) => fb.signOutOwner());
               navigate("/");
             }}
           >
@@ -552,6 +615,7 @@ export default function App() {
             )}
           </StudioShell>
         </AuthGate>
+        </Suspense>
       ) : policyKey ? (
         <PolicyPage
           lang={lang}
