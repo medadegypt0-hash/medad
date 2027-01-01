@@ -8,29 +8,18 @@ import {
   type User,
 } from "firebase/auth";
 import { initializeFirestore, type Firestore } from "firebase/firestore";
-import { DB_ID_REQUIRED_MESSAGE } from "../shared/types";
+import {
+  DB_ID_REQUIRED_MESSAGE,
+  PREVIEW_ORIGIN_AUTH_ERROR,
+  isFirebaseClientConfigured,
+  type PublicFirebaseConfig,
+} from "./firebaseConfig";
 
-export interface PublicFirebaseConfig {
-  apiKey: string;
-  authDomain: string;
-  projectId: string;
-  appId: string;
-  firestoreDatabaseId: string;
-}
-
-export const PREVIEW_ORIGIN_AUTH_ERROR =
-  "Sign-in is unavailable on this preview origin. Open the deployed site.";
+export * from "./firebaseConfig";
 
 let cachedApp: FirebaseApp | null = null;
 let cachedDb: Firestore | null = null;
 let cachedAuth: Auth | null = null;
-
-export function isFirebaseClientConfigured(cfg: PublicFirebaseConfig | null): boolean {
-  if (!cfg) return false;
-  return Boolean(
-    cfg.apiKey && cfg.authDomain && cfg.projectId && cfg.appId && cfg.firestoreDatabaseId
-  );
-}
 
 /**
  * Initializes Firebase client SDK strictly using the named FIRESTORE_DATABASE_ID.
