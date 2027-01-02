@@ -304,7 +304,11 @@ export async function apiGetOrderStatus(code: string, phone?: string): Promise<O
   const qs = phone ? `?phone=${encodeURIComponent(phone.trim())}` : "";
   const res = await fetchWithTimeout(`/api/order-status/${encodeURIComponent(code.trim().toUpperCase())}${qs}`, {}, 25_000);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`) as Error & { retry?: boolean };
+    if (data.retry) err.retry = true;
+    throw err;
+  }
   return data as OrderStatusResponse;
 }
 
