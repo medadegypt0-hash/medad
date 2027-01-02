@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Shield, LogIn, ExternalLink } from "lucide-react";
+import { useEffect } from "react";
 import {
   PREVIEW_ORIGIN_AUTH_ERROR,
+  completeRedirectSignIn,
   isFirebaseClientConfigured,
   signInWithGoogleOwner,
   type PublicFirebaseConfig,
@@ -81,6 +83,13 @@ export function AuthGate({
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const browserHandoff = getAuthBrowserHandoff(lang);
+
+  // The redirect flow only completes when the page asks for its result on load: without this
+  // the owner comes back from Google to a page that still says "sign in".
+  useEffect(() => {
+    if (!firebaseConfig || !isFirebaseClientConfigured(firebaseConfig)) return;
+    void completeRedirectSignIn(firebaseConfig);
+  }, [firebaseConfig]);
 
   const handleSignIn = async () => {
     setAuthError(null);
