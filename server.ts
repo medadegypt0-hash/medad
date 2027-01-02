@@ -311,7 +311,7 @@ async function readEditionCached(slug: string): Promise<Edition | null> {
   const disk = readEditionDisk(slug);
   if (disk) return disk;
   try {
-    const all = await listCollectionCached<Edition>("editions", 100, 30_000);
+    const all = await listCollectionCached<Edition>("editions", 120, 600_000);
     const found = all.find((e) => e.slug === slug);
     if (found) return found;
   } catch {
@@ -331,9 +331,10 @@ app.get("/api/editions", async (_req: Request, res: Response) => {
     return;
   }
   try {
-    // One listing serves every storefront view for the next 30s: a 100-document list per page
-    // view is what exhausts a free-tier read quota.
-    const all = await listCollectionCached<Edition>("editions", 100, 30_000);
+    // Ten minutes, not thirty seconds: a 100-document list every half minute of browsing is
+    // what actually spends a free-tier read quota (100 reads x 2/minute = 12k/hour). A shop
+    // that adds a product rarely can live with a ten-minute-old list.
+    const all = await listCollectionCached<Edition>("editions", 120, 600_000);
     const published = all
       .filter((e) => e.status === "published" && isValidSlug(e.slug))
       .sort((a, b) => {
