@@ -121,14 +121,20 @@ export async function signInWithGoogleOwner(cfg: PublicFirebaseConfig): Promise<
  */
 export async function completeRedirectSignIn(
   cfg: PublicFirebaseConfig
-): Promise<User | null> {
-  if (!isFirebaseClientConfigured(cfg)) return null;
+): Promise<{ user: User | null; errorCode: string }> {
+  if (!isFirebaseClientConfigured(cfg)) return { user: null, errorCode: "" };
   const { auth } = initFirebaseClient(cfg);
   try {
     const result = await getRedirectResult(auth);
-    return result?.user ?? null;
-  } catch {
-    return null;
+    return { user: result?.user ?? null, errorCode: "" };
+  } catch (err: unknown) {
+    const code =
+      typeof err === "object" && err && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : err instanceof Error
+          ? err.message
+          : "unknown";
+    return { user: null, errorCode: code };
   }
 }
 
