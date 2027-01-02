@@ -238,6 +238,93 @@ function lightEdition(e: Edition): Edition & { previewCount?: number } {
   };
 }
 
+const EDITIONS_FALLBACK_PATH = path.join(process.cwd(), ".cache", "editions.json");
+
+function writeEditionsFallback(editions: unknown[]): void {
+  try {
+    fs.mkdirSync(path.dirname(EDITIONS_FALLBACK_PATH), { recursive: true });
+    const tmp = `${EDITIONS_FALLBACK_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(editions));
+    fs.renameSync(tmp, EDITIONS_FALLBACK_PATH);
+  } catch (err) {
+    console.warn(`[editions] could not write the fallback catalogue: ${String(err)}`);
+  }
+}
+
+function readEditionsFallback(): unknown[] | null {
+  try {
+    const raw = fs.readFileSync(EDITIONS_FALLBACK_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// One product document, cached so opening a product or a checkout costs no Firestore read.
+// Order of preference: the in-memory copy (5 min) -> the copy this process wrote to disk ->
+// the catalogue listing that is already cached for the grid. The last two are what keep the
+// shop open when the free daily read quota is spent, which is what closed the checkout.
+const EDITIONS_DISK_DIR = path.join(process.cwd(), ".cache", "editions");
+const EDITION_DISK_MAX_AGE_MS = 3 * 86_400_000;
+
+function editionDiskPath(slug: string): string {
+  return path.join(EDITIONS_DISK_DIR, `${slug}.json`);
+}
+
+function writeEditionDisk(slug: string, edition: Edition): void {
+  try {
+    fs.mkdirSync(EDITIONS_DISK_DIR, { recursive: true });
+    const target = editionDiskPath(slug);
+    const tmp = `${target}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(edition));
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    console.warn(`[editions] could not write the cached copy of ${slug}: ${String(err)}`);
+  }
+}
+
+function readEditionDisk(slug: string): Edition | null {
+  try {
+    const target = editionDiskPath(slug);
+    const stat = fs.statSync(target);
+    if (Date.now() - stat.mtimeMs > EDITION_DISK_MAX_AGE_MS) return null;
+    const parsed = JSON.parse(fs.readFileSync(target, "utf8")) as Edition;
+    return parsed && parsed.slug ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readEditionCached(slug: string): Promise<Edition | null> {
+  try {
+    const live = await getDocCached<Edition>("editions", slug, 300_000);
+    if (live) {
+      writeEditionDisk(slug, live);
+      return live;
+    }
+  } catch (err) {
+    console.warn(
+      `[editions] live read of ${slug} failed (${String(err)}); serving the cached copies`
+    );
+  }
+  const disk = readEditionDisk(slug);
+  if (disk) return disk;
+  try {
+    const all = await listCollectionCached<Edition>("editions", 100, 30_000);
+    const found = all.find((e) => e.slug === slug);
+    if (found) return found;
+  } catch {
+    // fall through to the on-disk catalogue
+  }
+  const fallback = readEditionsFallback() as Edition[] | null;
+  if (fallback) {
+    const found = fallback.find((e) => e.slug === slug);
+    if (found) return found;
+  }
+  return null;
+}
+
 app.get("/api/editions", async (_req: Request, res: Response) => {
   if (getCredentialsStatus() === "missing") {
     res.json({ editions: [], credentials: "missing" });
@@ -257,9 +344,21 @@ app.get("/api/editions", async (_req: Request, res: Response) => {
           String(a.updatedAt || a.createdAt || "")
         );
       });
+    const light = published.map(lightEdition);
+    writeEditionsFallback(light);
     res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
-    res.json({ editions: published.map(lightEdition), credentials: "service-account" });
+    res.json({ editions: light, credentials: "service-account" });
   } catch (err) {
+    // A spent free-tier read quota (429) used to take the whole shop down with a 502 and the
+    // shopper saw "the server cannot load the products". Serve the last catalogue we built —
+    // from disk when this process has not built one yet, which is the case after a restart.
+    const fallback = readEditionsFallback();
+    if (fallback) {
+      console.warn("[editions] serving the last good catalogue while Firestore is unavailable");
+      res.setHeader("Cache-Control", "public, max-age=30, s-maxage=60");
+      res.json({ editions: fallback, credentials: "service-account", stale: true });
+      return;
+    }
     handleServerError(res, err);
   }
 });
@@ -324,7 +423,7 @@ app.get("/api/editions/:slug", async (req: Request, res: Response) => {
     return;
   }
   try {
-    const ed = await getDoc<Edition>("editions", slug);
+    const ed = await readEditionCached(slug);
     if (!ed || ed.status !== "published") {
       res.status(404).json({ error: "Edition not found" });
       return;
@@ -564,7 +663,7 @@ app.get("/api/editions/:slug/gallery", async (req: Request, res: Response) => {
     return;
   }
   try {
-    const ed = await getDocCached<Edition>("editions", slug, 60_000);
+    const ed = await readEditionCached(slug);
     if (!ed || ed.status !== "published") {
       res.status(404).json({ error: "Edition not found" });
       return;
@@ -701,8 +800,8 @@ app.post("/api/discount/check", publicRateLimiter, async (req: Request, res: Res
   }
   try {
     const [ed, disc] = await Promise.all([
-      getDoc<Edition>("editions", editionSlug),
-      getDoc<Discount>("discounts", code),
+      readEditionCached(editionSlug),
+      getDocCached<Discount>("discounts", code, 60_000),
     ]);
     if (!ed || ed.status !== "published") {
       res.status(404).json({ ok: false, reason: "هذا المنتج غير متاح." });
@@ -776,7 +875,7 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
     return;
   }
   try {
-    const edition = await getDoc<Edition>("editions", editionSlug);
+    const edition = await readEditionCached(editionSlug);
     if (!edition || edition.status !== "published") {
       res.status(404).json({ ok: false, reason: "هذا المنتج غير متاح." });
       return;
@@ -799,7 +898,19 @@ app.post("/api/orders", publicRateLimiter, async (req: Request, res: Response) =
     }
     let discountAmountEGPMinor = 0;
     if (discountCode) {
-      const disc = await getDoc<Discount>("discounts", discountCode);
+      let disc: Discount | null = null;
+      try {
+        disc = await getDocCached<Discount>("discounts", discountCode, 60_000);
+      } catch {
+        // Never guess a discount: an unverified code could charge the buyer more than the code
+        // promised. Orders without a code are unaffected.
+        res.status(503).json({
+          ok: false,
+          reason:
+            "تعذر التحقق من كود الخصم دلوقتي. جرّب تاني بعد دقيقة، أو أرسل الطلب من غير كود الخصم.",
+        });
+        return;
+      }
       if (disc && disc.active === true) {
         discountAmountEGPMinor = computeDiscountAmountMinor(edition.priceEGPMinor, disc);
       }
