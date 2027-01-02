@@ -2,7 +2,9 @@ import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import {
   GoogleAuthProvider,
   getAuth,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Auth,
   type User,
@@ -63,6 +65,16 @@ export function getFirebaseAuthInstance(): Auth | null {
   return cachedAuth;
 }
 
+/**
+ * Google sign-in for the owner.
+ *
+ * The popup flow only works while the page and the Firebase auth handler share a storage
+ * partition. Once the shop is served from its own domain (the Cloudflare proxy), the handler
+ * is cross-origin, Chrome and Safari partition its storage, and the popup never hands the
+ * credential back: the button spins for ever and the owner is locked out of the studio.
+ * So the default is the full-page redirect; the popup stays as the fallback for browsers
+ * where the redirect is refused outright.
+ */
 export async function signInWithGoogleOwner(cfg: PublicFirebaseConfig): Promise<User> {
   if (!isFirebaseClientConfigured(cfg)) {
     throw new Error(PREVIEW_ORIGIN_AUTH_ERROR);
@@ -70,6 +82,14 @@ export async function signInWithGoogleOwner(cfg: PublicFirebaseConfig): Promise<
   const { auth } = initFirebaseClient(cfg);
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
+
+  try {
+    await signInWithRedirect(auth, provider);
+    // The browser is leaving for Google; onAuthStateChanged picks the user up on the way back.
+    return await new Promise<User>(() => {});
+  } catch {
+    // Redirect refused here (some embedded browsers): fall through to the popup.
+  }
 
   try {
     const result = await signInWithPopup(auth, provider);
@@ -92,6 +112,23 @@ export async function signInWithGoogleOwner(cfg: PublicFirebaseConfig): Promise<
       throw new Error("تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.");
     }
     throw new Error(PREVIEW_ORIGIN_AUTH_ERROR);
+  }
+}
+
+/**
+ * Reads the result of a redirect sign-in. Call it once on boot: it resolves with the owner on
+ * a successful return from Google and swallows the "no redirect in progress" case.
+ */
+export async function completeRedirectSignIn(
+  cfg: PublicFirebaseConfig
+): Promise<User | null> {
+  if (!isFirebaseClientConfigured(cfg)) return null;
+  const { auth } = initFirebaseClient(cfg);
+  try {
+    const result = await getRedirectResult(auth);
+    return result?.user ?? null;
+  } catch {
+    return null;
   }
 }
 
