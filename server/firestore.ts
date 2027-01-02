@@ -522,38 +522,67 @@ export async function listCollection<T = Record<string, unknown>>(
   }
   const { projectId, firestoreDatabaseId } = getFirestoreConfig();
   const token = await getAccessToken();
-  const url = `${buildDocumentsBaseUrl(
+  const perPage = Math.min(Math.max(pageSize, 1), 100);
+  const base = `${buildDocumentsBaseUrl(
     projectId,
     firestoreDatabaseId
-  )}/${encodeURIComponent(collection)}?pageSize=${Math.min(Math.max(pageSize, 1), 100)}`;
+  )}/${encodeURIComponent(collection)}`;
 
-  const res = await fetch(url, {
-    method: "GET",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (res.status === 404) return [];
-  if (res.status === 429) noteListThrottle();
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    logFirestoreError("listCollection", collection, "*", res.status, text);
-    throw new FirestoreRequestError(
-      `Firestore LIST failed (${res.status})`,
-      res.status,
-      collection,
-      "*"
-    );
+  // Firestore never returns more than 100 documents in one page and hands back a
+  // nextPageToken for the rest. Reading only the first page is what hid every product
+  // past the hundredth from the grid and the sitemap, so walk the pages here.
+  const out: T[] = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  while (pages < MAX_LIST_PAGES) {
+    const url = `${base}?pageSize=${perPage}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 404) break;
+    if (res.status === 429) noteListThrottle();
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      logFirestoreError("listCollection", collection, "*", res.status, text);
+      throw new FirestoreRequestError(
+        `Firestore LIST failed (${res.status})`,
+        res.status,
+        collection,
+        "*"
+      );
+    }
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
+      nextPageToken?: string;
+    };
+    for (const doc of json.documents ?? []) out.push(decodeDocument<T>(doc));
+    pages += 1;
+    pageToken = json.nextPageToken;
+    if (!pageToken) break;
   }
-  const json = (await res.json()) as {
-    documents?: Array<{ name?: string; fields?: Record<string, FirestoreValue> }>;
-  };
   listThrottleStep = 0;
   listThrottleUntil = 0;
-  return (json.documents ?? []).map((d) => decodeDocument<T>(d));
+  return out;
 }
 
 type ListCacheEntry = { at: number; data: unknown[] };
 const listCache = new Map<string, ListCacheEntry>();
 const listInFlight = new Map<string, Promise<unknown[]>>();
+
+// Five pages of a hundred: enough for every published product today, and a hard stop so a
+// runaway collection can never turn one page view into thousands of reads.
+const MAX_LIST_PAGES = 5;
+
+/** Drop the cached copies of one collection so the next read is fresh (used after a publish). */
+export function invalidateCollectionCache(collection: string): void {
+  for (const key of [...listCache.keys()]) {
+    if (key.startsWith(`${collection}:`)) listCache.delete(key);
+  }
+  for (const key of [...docCache.keys()]) {
+    if (key.startsWith(`${collection}:`)) docCache.delete(key);
+  }
+}
 
 /**
  * Read-through cache for collection listings.
