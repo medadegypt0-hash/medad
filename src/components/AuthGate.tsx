@@ -88,8 +88,17 @@ export function AuthGate({
   // the owner comes back from Google to a page that still says "sign in".
   useEffect(() => {
     if (!firebaseConfig || !isFirebaseClientConfigured(firebaseConfig)) return;
-    void completeRedirectSignIn(firebaseConfig);
-  }, [firebaseConfig]);
+    void completeRedirectSignIn(firebaseConfig).then(({ user, errorCode }) => {
+      if (!user && errorCode) {
+        // Show the real code instead of guessing why the owner came back signed out.
+        setAuthError(
+          lang === "ar"
+            ? `تعذر إكمال الدخول (${errorCode}). جرّب تاني، ولو تكرر ابعت الكود ده.`
+            : `Sign-in could not be completed (${errorCode}). Try again; send this code if it repeats.`
+        );
+      }
+    });
+  }, [firebaseConfig, lang]);
 
   const handleSignIn = async () => {
     setAuthError(null);
