@@ -54,6 +54,7 @@ import {
   getDoc,
   getDocCached,
   getFirestoreConfig,
+  invalidateCollectionCache,
   listCollection,
   listCollectionAll,
   listCollectionCached,
@@ -311,7 +312,7 @@ async function readEditionCached(slug: string): Promise<Edition | null> {
   const disk = readEditionDisk(slug);
   if (disk) return disk;
   try {
-    const all = await listCollectionCached<Edition>("editions", 120, 600_000);
+    const all = await listCollectionCached<Edition>("editions", 120, 3_600_000);
     const found = all.find((e) => e.slug === slug);
     if (found) return found;
   } catch {
@@ -334,7 +335,7 @@ app.get("/api/editions", async (_req: Request, res: Response) => {
     // Ten minutes, not thirty seconds: a 100-document list every half minute of browsing is
     // what actually spends a free-tier read quota (100 reads x 2/minute = 12k/hour). A shop
     // that adds a product rarely can live with a ten-minute-old list.
-    const all = await listCollectionCached<Edition>("editions", 120, 600_000);
+    const all = await listCollectionCached<Edition>("editions", 120, 3_600_000);
     const published = all
       .filter((e) => e.status === "published" && isValidSlug(e.slug))
       .sort((a, b) => {
@@ -1213,7 +1214,7 @@ app.post("/api/assistant", publicRateLimiter, async (req: Request, res: Response
 
   if (getCredentialsStatus() === "service-account") {
     try {
-      const all = await listCollectionCached<Edition>("editions", 100, 30_000);
+      const all = await listCollectionCached<Edition>("editions", 120, 3_600_000);
       editions = all.filter((e) => e.status === "published" && isValidSlug(e.slug));
     } catch (err) {
       logRouteFail("/api/assistant", 502, err instanceof Error ? err.message : "editions_read");
@@ -2132,6 +2133,7 @@ app.post("/api/studio/products/bulk-status", requireOwner, async (req: Request, 
       }
       updated += 1;
     }
+    if (updated > 0) invalidateCollectionCache("editions");
     res.json({ ok: true, updated, skipped });
   } catch (err) {
     handleServerError(res, err);
@@ -2546,6 +2548,9 @@ app.post("/api/studio/products/:id/publish", requireOwner, async (req: Request, 
       merge: true,
     });
 
+    // A freshly published product must appear on the storefront immediately, not when the
+    // hour-long catalogue cache happens to expire.
+    invalidateCollectionCache("editions");
     await patchDoc("products", product.id, {
       status: "published",
       slug,
@@ -2779,7 +2784,9 @@ app.get("/sitemap.xml", async (req: Request, res: Response) => {
   let editionUrls: Array<{ loc: string; lastmod: string }> = [];
   if (getCredentialsStatus() === "service-account") {
     try {
-      const all = await listCollectionCached<Edition>("editions", 200, 60_000);
+      // Same page size and cache as the storefront, so a crawler walking the sitemap costs
+      // no extra Firestore reads.
+      const all = await listCollectionCached<Edition>("editions", 120, 3_600_000);
       editionUrls = all
         .filter((e) => e.status === "published" && isValidSlug(e.slug))
         .map((e) => ({
