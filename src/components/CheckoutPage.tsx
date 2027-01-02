@@ -81,18 +81,21 @@ export function CheckoutPage({
     (async () => {
       // The Firestore SDK is ~100 kB gzipped and only needed when the server read fails, so it is
       // fetched on demand instead of riding along in the entry bundle every shopper downloads.
+      // The server holds this product in its own cache, so opening the page costs no Firestore
+      // read and no download of the Firestore SDK. The browser copy stays as a last resort for
+      // when the server itself cannot answer.
       let found = null;
-      if (firebaseCfg) {
+      if (!credentialsMissing) {
         try {
-          const { readPublicEditionFromFirestore } = await import("../lib/clientFirestore");
-          found = await readPublicEditionFromFirestore(firebaseCfg, slug);
+          found = await apiGetPublicEdition(slug);
         } catch {
           found = null;
         }
       }
-      if (!found && !credentialsMissing) {
+      if (!found && firebaseCfg) {
         try {
-          found = await apiGetPublicEdition(slug);
+          const { readPublicEditionFromFirestore } = await import("../lib/clientFirestore");
+          found = await readPublicEditionFromFirestore(firebaseCfg, slug);
         } catch {
           found = null;
         }
