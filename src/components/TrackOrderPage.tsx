@@ -50,7 +50,10 @@ export function TrackOrderPage({
       const data = await apiGetOrderStatus(clean, targetPhone);
       setResult(data);
     } catch (err) {
-      setResult(null);
+      // A transient backend blip is not "no order found": keep the last status
+      // on screen and let the customer retry instead of blanking the page.
+      const retryable = Boolean((err as { retry?: boolean }).retry);
+      if (!retryable) setResult(null);
       setError(
         err instanceof Error
           ? err.message
