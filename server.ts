@@ -99,10 +99,24 @@ function handleServerError(res: Response, err: unknown): void {
     return;
   }
   if (err instanceof FirestoreRequestError) {
+    // A customer should never see a raw Firestore status. 429 and 5xx are
+    // transient (quota, rate limit, upstream blip), so answer with a calm
+    // notice the client turns into "try again" instead of an error page.
+    if (err.status === 429 || err.status >= 500) {
+      console.warn(
+        `[server] firestore transient ${err.status} on ${err.collection}/${err.documentId}`
+      );
+      res.status(503).json({
+        error: "الخدمة مشغولة لحظة، ودي مش مشكلة من عندك. جرّب تاني بعد شوية.",
+        retry: true,
+        code: `firestore_${err.status}`,
+      });
+      return;
+    }
     res.status(err.status === 404 ? 404 : 502).json({
-      error: err.message,
-      collection: err.collection,
-      documentId: err.documentId,
+      error: "مقدرناش نجيب البيانات المطلوبة. جرّب تاني.",
+      retry: true,
+      code: `firestore_${err.status}`,
     });
     return;
   }
@@ -1099,6 +1113,42 @@ function toPublicOrderSummary(order: Order, includeDownload: boolean) {
   };
 }
 
+/* ---- public order reads: short TTL + last-good copy ----
+ * Opening «تتبّع طلبك» used to cost a Firestore read on every load, so one
+ * quota or rate-limit blip showed the customer a raw 429. Order state still
+ * comes fresh from Firestore for owner and money routes; only the two public
+ * status endpoints read through this cache, which absorbs repeat opens and
+ * keeps the last good copy for up to six hours while Firestore is unavailable.
+ */
+const publicOrderCache = new Map<string, { at: number; order: Order }>();
+const PUBLIC_ORDER_TTL_MS = 45_000;
+const PUBLIC_ORDER_STALE_MS = 6 * 60 * 60 * 1000;
+const PUBLIC_ORDER_CACHE_MAX = 500;
+
+async function readPublicOrder(code: string): Promise<{ order: Order | null; stale: boolean }> {
+  const hit = publicOrderCache.get(code);
+  if (hit && Date.now() - hit.at < PUBLIC_ORDER_TTL_MS) {
+    return { order: hit.order, stale: false };
+  }
+  try {
+    const order = await getDoc<Order>("orders", code);
+    if (order) {
+      if (publicOrderCache.size >= PUBLIC_ORDER_CACHE_MAX) {
+        const oldest = publicOrderCache.keys().next().value;
+        if (oldest) publicOrderCache.delete(oldest);
+      }
+      publicOrderCache.set(code, { at: Date.now(), order });
+    }
+    return { order, stale: false };
+  } catch (err) {
+    if (hit && Date.now() - hit.at < PUBLIC_ORDER_STALE_MS) {
+      console.warn(`[order-cache] Firestore unavailable, serving last good copy for ${code}`);
+      return { order: hit.order, stale: true };
+    }
+    throw err;
+  }
+}
+
 app.get("/api/order-done/:code", publicRateLimiter, async (req: Request, res: Response) => {
   const code = String(req.params.code || "").trim().toUpperCase();
   if (!isValidOrderCode(code)) {
@@ -1110,15 +1160,16 @@ app.get("/api/order-done/:code", publicRateLimiter, async (req: Request, res: Re
     return;
   }
   try {
-    const order = await getDoc<Order>("orders", code);
+    const { order, stale } = await readPublicOrder(code);
     if (!order) {
       res.status(404).json({ error: "لا يوجد طلب مطابق لهذا الكود." });
       return;
     }
     res.setHeader("Cache-Control", "no-store");
-    res.json(toPublicOrderSummary(order, true));
+    if (stale) res.setHeader("X-Order-Freshness", "stale");
+    res.json({ ...toPublicOrderSummary(order, true), stale });
   } catch (err) {
-    logRouteFail("/api/order-done", 500, err instanceof Error ? err.message : "err");
+    logRouteFail("/api/order-done", 503, err instanceof Error ? err.message : "err");
     handleServerError(res, err);
   }
 });
@@ -1135,7 +1186,7 @@ app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: 
     return;
   }
   try {
-    const order = await getDoc<Order>("orders", code);
+    const { order, stale } = await readPublicOrder(code);
     if (!order) {
       res.status(404).json({ error: "لا يوجد طلب مطابق لهذا الكود." });
       return;
@@ -1146,9 +1197,10 @@ app.get("/api/order-status/:code", publicRateLimiter, async (req: Request, res: 
     }
     // Never expose PII, contact, email, phone, or receipt on this public endpoint
     res.setHeader("Cache-Control", "no-store");
-    res.json(toPublicOrderSummary(order, true));
+    if (stale) res.setHeader("X-Order-Freshness", "stale");
+    res.json({ ...toPublicOrderSummary(order, true), stale });
   } catch (err) {
-    logRouteFail("/api/order-status", 500, err instanceof Error ? err.message : "err");
+    logRouteFail("/api/order-status", 503, err instanceof Error ? err.message : "err");
     handleServerError(res, err);
   }
 });
